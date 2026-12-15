@@ -245,3 +245,17 @@ def test_field_test_sets_the_target_and_second_test_calibrates_air_loss():
         lance = b.manual.peak_impact_bar
         fan = designer.impact.peak_impact_bar(designer.nozzles.from_measurement(14, 17, 65), 17, 0.6)
     assert fan == pytest.approx(lance, rel=0.02)  # λ is rounded to 1 cm
+
+
+def test_impact_safety_margin_raises_the_force_target():
+    import tomllib
+    from hydrokit.spray import designer as dz
+    cfg = tomllib.load(open("examples/rinse_design/pallet_both_sides_with_pocket.toml", "rb"))
+    base = dz.from_dict(cfg)
+    cfg["rules"]["impact_safety_pct"] = 15
+    safe = dz.from_dict(cfg)
+    assert safe.target_impact == pytest.approx(base.target_impact * 1.15)
+    d = dz.design(safe)
+    assert d.best.impact_far_bar >= safe.target_impact * 0.999
+    assert d.best.result.point.flow_lpm >= dz.design(base).best.result.point.flow_lpm
+    assert "15 % safety margin" in dz.render(d)

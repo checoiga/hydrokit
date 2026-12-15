@@ -53,3 +53,17 @@ def test_nothing_fits():
     assert comet.select(5000, 20) == []
     assert comet.select(10, 900) == []
     assert "No Comet" in "\n".join(comet.render_candidates(10, 900))
+
+
+def test_choose_auto_and_by_hand():
+    from hydrokit.catalogs import choose
+    hi = choose.choose(14, 110)
+    assert hi.pump_type == "piston" and hi.multistage is None
+    lo = choose.choose(200, 8)
+    assert lo.pump_type in ("multistage", "piston") and lo.chosen is not None
+    forced = choose.choose(200, 8, "piston")
+    assert forced.pump_type == "piston" and forced.piston is not None and forced.multistage is not None
+    assert "by hand" in forced.reason
+    assert choose.choose(200, 8, "multistage").pump_type == "multistage"
+    with pytest.raises(ValueError):
+        choose.choose(10, 10, "gear")
