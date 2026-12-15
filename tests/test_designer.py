@@ -132,3 +132,10 @@ def test_menu_values_from_dict():
     cfg["rules"].update(nozzle_types="25", size="auto", bar_mode="oscillating")
     b = designer.from_dict(cfg)
     assert (b.nozzle_types, b.size, b.bar_mode) == ("25", None, "oscillating")
+
+
+def test_rotary_off_by_default():
+    d = designer.design(_brief(sides=1))
+    assert all(not o.family.startswith("turbo") for o in d.options)
+    d = designer.design(_brief(sides=1, rotary=True))
+    assert any(o.family.startswith("turbo") for o in d.options)
