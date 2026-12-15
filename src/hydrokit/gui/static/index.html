@@ -301,6 +301,8 @@ const MODULES = {
         { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.15, min: 0.01, h: "Sets the nozzle spacing" },
         { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.45, min: 0.01, h: "Checked for impact" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "2" },
+        { k: "rules.nozzle_types", l: "Nozzles to consider", t: "select", o: [["all", "all (flat fans and rotary)"], ["flat", "conventional tips only (15° yellow, 25° green, 40° white, 65° black)"], ["rotary", "rotary only"]], d: "all" },
+        { k: "rules.optimise", l: "Choose the layout with", t: "select", o: [["water", "least water (less to recirculate and treat)"], ["power", "least energy"]], d: "water" },
       ]},
       { title: "How it is done by hand", fields: [
         { k: "manual_reference.pressure_bar", l: "Washer pressure", t: "num", u: "bar", d: 110, h: "1600 psi ≈ 110 bar" },
@@ -328,7 +330,6 @@ const MODULES = {
         { k: "rules.energy_factor", l: "Jet energy vs by hand", t: "num", u: "×", d: 0, h: "0 = not a rule (soak and degreaser do the cleaning)" },
         { k: "rules.oscillation_stroke_m", l: "Oscillating bar stroke", t: "num", u: "m", d: 0.25, h: "0 = fixed bars only" },
         { k: "rules.max_strokes_per_min", l: "Oscillation limit", t: "num", u: "strokes/min", d: 30 },
-        { k: "rules.rotary", l: "Consider rotary nozzles", t: "bool", d: true },
       ]},
     ],
   },
