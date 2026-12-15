@@ -11,12 +11,14 @@ not work:
   chlorinate) or **purified water** (reverse osmosis)?
 - How big is the softener, the filter, the carbon bed, the RO unit, the
   chlorine dosing and the contact tank?
+- What pump does a well need to lift water to a tank or to feed sprinklers:
+  total dynamic head, column and line pipes, laterals, motor and energy?
 - Where does this pump operate with this pipe? Two pumps in series or in
   parallel? At another speed? Will it cavitate at this altitude?
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.3). Every model is tested against hand
+> Status: active development (v0.4). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -38,6 +40,7 @@ No runtime dependencies: only the Python 3.11+ standard library.
 | `hydrokit.water` | density, viscosity, vapour pressure of water, 0–100 °C |
 | `hydrokit.hydraulics` | pipe and fitting losses (Darcy-Weisbach), pump curves, operating point against pipes and emitters, pumps in series/parallel, affinity laws, NPSH and altitude, power and motor size, heating |
 | `hydrokit.treatment` | water analysis (ion balance, hardness, alkalinity, TDS), LSI/RSI and silica, softeners, reverse osmosis projection, media and carbon filters, chlorination, NOM-127-SSA1-2021 limits, treatment-train proposal |
+| `hydrokit.pumping` | wells: drawdown from specific capacity, total dynamic head, column and line pipes (Hazen-Williams or Darcy), submergence and motor cooling checks, pump candidates against the system curve, motor service factor, energy per m³; sprinkler laterals with Christiansen's factor and the 20 % pressure rule |
 | `hydrokit.spray` | application: spray nozzles, impact versus distance, rotary nozzles, cavity coverage, conveyor wash/rinse stations |
 
 ## Water treatment
@@ -84,6 +87,33 @@ from CT and a baffling factor.
 
 Default limits come from NOM-127-SSA1-2021 (Mexico). Check the official text:
 microbiological, metal and by-product limits also apply and are not covered.
+
+## Well pumping and irrigation
+
+```bash
+hydrokit well report examples/pumping/well_to_tank.toml
+hydrokit well report examples/pumping/well_to_sprinklers.toml
+hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12
+```
+
+The report builds the total dynamic head from the pumping level (static level
+plus drawdown), the lift to the discharge, column and line friction and the
+pressure the discharge needs, then checks each candidate pump where its curve
+meets the system curve:
+
+```
+Duty point: 300 L/min (5.00 L/s, 18.0 m³/h) at 67.9 m TDH
+
+| static level | 40.0 |   | column friction | 3.6 |
+| drawdown     |  3.3 |   | line friction   | 6.0 |
+| elevation    | 15.0 |   | total           | 67.9 |
+
+Recommended: submersible 7.5 HP — 345 L/min at 71.2 m, 6.98 kW from the line.
+```
+
+For irrigation the sprinklers set the flow: the pressure the field needs grows
+with the square of the flow, so a stronger pump delivers more water at higher
+sprinkler pressure rather than the same flow at more head.
 
 ## Hydraulics
 
@@ -213,6 +243,7 @@ need a minimum pressure to spin.
 
 ## Roadmap
 
+- [x] Well pumping: TDH, drawdown, pump candidates, irrigation laterals
 - [ ] Hydropneumatic (pressure tank) systems and booster sets
 - [ ] Solar pumping: PV array sizing for a pump and a daily volume
 - [ ] Pipe networks with loops (Hardy-Cross / Newton) and water hammer
