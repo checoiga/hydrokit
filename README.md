@@ -278,7 +278,7 @@ It tries the usual quick-connect flat-fan tips (15° yellow, 25° green, 40°
 white, 65° black) — and rotary nozzles too if `rotary = true` (off by default,
 for when they are hard to get) — on fixed and on oscillating bars, at
 every stock size and pressure up to the pump limit, and keeps the layout with
-the least water (then the least power) that meets every rule. You can
+the least power (then the least water) that meets every rule. You can
 narrow the choice to what your supplier has: `nozzle_types` ("flat" for any
 conventional tip, "15"/"25"/"40"/"65" for one angle, "rotary"), `size` (one tip
 size) and `bar_mode` ("fixed" or "oscillating"). Everything is recalculated for
@@ -290,9 +290,11 @@ Rules:
 
 * water dose per face ≥ the manual dose (L/m²) × `dose_factor`;
 * nozzle spacing set at the nearest distance, 30 % overlap;
-* peak impact at the farthest surface and the pocket bottom ≥ `min_impact_bar`
-  and ≥ `impact_factor` × the hand lance's peak — both off by default, since the
-  lance's force lands on a thin stripe and the degreaser soak does the cleaning;
+* peak impact at the farthest surface and the pocket bottom ≥ the hand lance's
+  peak × `impact_factor` (1 by default: in field tests low-pressure sprays did
+  not remove thick grease that the lance removed). Calibrate it: find the
+  farthest distance at which the lance still cleans and enter that as the
+  lance distance; the pump needed changes a lot with it;
 * pocket walls and bottom reached: bars tilted along travel and along the bar,
   with the smallest tilt that works;
 * rigid, fixed bars by default, and no more than `max_bars` in total (4 by
