@@ -55,8 +55,16 @@ class ManualReference:
     flow_lpm: float
     seconds_per_part: float
     area_m2: float
-    spray_angle_deg: float = 25.0  # lance nozzle
-    distance_m: float = 0.15  # typical lance distance to the part
+    spray_angle_deg: float = 25.0  # lance nozzle (0 = red solid-stream tip)
+    distance_m: float = 0.15  # farthest distance at which the lance still cleans
+    fails_at_m: float | None = None  # distance at which it no longer cleans, if tested
+
+    @property
+    def threshold_impact_bar(self) -> tuple[float, float] | None:
+        """Impact needed to clean: between the lance at fails_at_m and at distance_m."""
+        if not self.fails_at_m:
+            return None
+        return (impact.peak_impact_bar(self.nozzle, self.pressure_bar, self.fails_at_m), self.peak_impact_bar)
 
     @property
     def nozzle(self) -> Nozzle:

@@ -62,7 +62,7 @@ class Nozzle:
     spray_angle_deg: float
     pattern: str = "flat_fan"
     max_pressure_bar: float | None = None
-    jet_half_angle_deg: float = 1.0
+    jet_half_angle_deg: float = 1.5  # a "0°" jet still opens: ~3° cone (field observation)
     thickness_angle_deg: float = 3.0
 
     PATTERNS = ("flat_fan", "full_cone", "solid_stream", "rotary")
@@ -200,6 +200,7 @@ def from_measurement(flow_lpm: float, pressure_bar: float, spray_angle_deg: floa
         flow_ref_lpm=flow_lpm,
         pressure_ref_bar=pressure_bar,
         spray_angle_deg=spray_angle_deg,
+        pattern="solid_stream" if spray_angle_deg == 0 else "flat_fan",
     )
 
 

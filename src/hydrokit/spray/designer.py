@@ -103,6 +103,11 @@ class Brief:
     margin: float = 0.10
     pump_efficiency: float = 0.7  # typical best efficiency of a well-chosen multistage pump
     max_overspray: float = 0.10  # share of the spray allowed to miss the part
+    air_attenuation_m: float = 3.0  # force lost in air: exp(−distance/λ); calibrate with two field tests
+    # second field test with another tip at short range: {"spray_angle_deg", "flow_lpm", "pressure_bar",
+    # "cleans_at_m"}; with it the air loss is calibrated instead of assumed
+    calibration_test: dict | None = None
+    calibrated_from_test: bool = False
     schedule: str = "40"
     max_part_temperature_c: float | None = None
 
@@ -388,7 +393,37 @@ def _families(brief: Brief) -> list[str]:
     return out
 
 
+def calibrate(brief: Brief) -> str | None:
+    """Set air_attenuation_m from the second field test, if there is one.
+    Returns a note for the report."""
+    t = brief.calibration_test
+    if not t:
+        return None
+    test_nozzle = nozzles.from_measurement(float(t["flow_lpm"]), float(t["pressure_bar"]),
+                                           float(t.get("spray_angle_deg", 65)))
+    lam = impact.calibrate_attenuation(
+        (brief.manual.nozzle, brief.manual.pressure_bar, brief.manual.distance_m),
+        (test_nozzle, float(t["pressure_bar"]), float(t["cleans_at_m"])))
+    if lam is None:
+        return ("The two field tests do not agree for any air loss between 0.2 and 50 m; "
+                f"kept λ = {brief.air_attenuation_m:g} m. Check the flows, pressures and distances.")
+    brief.air_attenuation_m = round(lam, 2)
+    brief.calibrated_from_test = True
+    return (f"Air loss calibrated from the two field tests: λ = {brief.air_attenuation_m:g} m "
+            f"({t.get('spray_angle_deg', 65):g}° tip, {t['flow_lpm']:g} L/min at {t['pressure_bar']:g} bar, "
+            f"cleans up to {t['cleans_at_m']:g} m).")
+
+
 def design(brief: Brief) -> Design:
+    note = calibrate(brief) if brief.calibration_test and not brief.calibrated_from_test else None
+    with impact.attenuation(brief.air_attenuation_m):
+        d = _design(brief)
+    if note:
+        d.notes.insert(0, note)
+    return d
+
+
+def _design(brief: Brief) -> Design:
     notes: list[str] = []
     pressures = [brief.nozzle_pressure_bar] if brief.nozzle_pressure_bar else [
         p for p in PRESSURES_BAR if brief.min_nozzle_pressure_bar <= p <= brief.max_pump_bar
@@ -463,7 +498,7 @@ def design(brief: Brief) -> Design:
     rec = None
     if brief.restricted:
         free = replace(brief, nozzle_types="all", size=None, nozzle_line="all")
-        rec = design(free).best
+        rec = _design(free).best
     return Design(brief, best, options, best.result.station.pipe if best else None, notes, rec)
 
 
@@ -504,6 +539,8 @@ def from_dict(cfg: dict) -> Brief:
     )
     if "rotary" in rules:
         kw["rotary"] = bool(rules["rotary"])
+    if cfg.get("calibration_test"):
+        kw["calibration_test"] = dict(cfg["calibration_test"])
     if rules.get("optimise"):
         kw["optimise"] = str(rules["optimise"])
     if rules.get("nozzle_line"):
@@ -518,7 +555,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "max_overspray", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -559,6 +596,11 @@ def _pipe_name(d_mm: float, schedule: str) -> str:
 
 
 def render(d: Design) -> str:
+    with impact.attenuation(d.brief.air_attenuation_m):
+        return _render(d)
+
+
+def _render(d: Design) -> str:
     b = d.brief
     lines = [f"# {b.name}", ""]
     lines += [
@@ -570,7 +612,13 @@ def render(d: Design) -> str:
         f"- By hand: {b.manual.flow_lpm:g} L/min at {b.manual.pressure_bar:g} bar, "
         f"{b.manual.spray_angle_deg:g}° tip at {b.manual.distance_m:g} m, "
         f"{b.manual.seconds_per_part:g} s for {b.manual.area_m2:g} m² → "
-        f"{b.manual.dose_l_per_m2:.1f} L/m², peak impact {b.manual.peak_impact_bar:.4f} bar",
+        f"{b.manual.dose_l_per_m2:.1f} L/m², peak impact {b.manual.peak_impact_bar:.4f} bar"
+        + (f" (it no longer cleans at {b.manual.fails_at_m:g} m: "
+           f"{b.manual.threshold_impact_bar[0]:.4f} bar, so the grease lets go between "
+           f"{b.manual.threshold_impact_bar[0]:.4f} and {b.manual.peak_impact_bar:.4f} bar)" if b.manual.fails_at_m else ""),
+        f"- Jet force lost in air: exp(−distance / {b.air_attenuation_m:g} m) "
+        + ("(calibrated from the field tests)" if b.calibrated_from_test else
+           "(assumed: calibrate with a second test, another tip at short range)"),
         f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face"
         + (f", impact ≥ {b.target_impact:.4f} bar at the farthest surface" if b.target_impact > 0 else
            " (impact shown, not a rule)") + (", every cavity surface reached" if b.cavity else ""),
@@ -941,6 +989,11 @@ def pipe_gaps(d: Design, pipes: list[PhysicalPipe]) -> list[str]:
 
 
 def diagram_svg(d: Design) -> str:
+    with impact.attenuation(d.brief.air_attenuation_m):
+        return _diagram_svg(d)
+
+
+def _diagram_svg(d: Design) -> str:
     """A simple sketch of the chosen layout: top view of the conveyor with the
     pipes and the angle of every jet, and one pipe seen from the conveyor."""
     o, b = d.best, d.brief
