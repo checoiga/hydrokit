@@ -29,7 +29,7 @@ from pathlib import Path
 from hydrokit.building import booster
 from hydrokit.pumping import well
 from hydrokit import __version__
-from hydrokit.catalogs import altamira_tx
+from hydrokit.catalogs import altamira_tx, comet
 from hydrokit.spray import designer, station
 from hydrokit.treatment import report as water_report
 from hydrokit.wastewater import machining
@@ -120,6 +120,16 @@ def calc_wastewater(cfg: dict) -> dict:
     return {"summary": cards, "warnings": r.warnings, "report": machining.render(name, inf, d)}
 
 
+def _comet_card(flow_lpm: float, pressure_bar: float) -> dict:
+    fits = comet.select(flow_lpm, pressure_bar, count=1)
+    if not fits:
+        return _card("Catalog pump (Comet)", "none up to 4 in parallel", "warn")
+    c = fits[0]
+    many = f"{c.count} × " if c.count > 1 else ""
+    return _card("Catalog pump (Comet)",
+                 f"{many}{c.model.model} ({c.model.kind}) · {c.rpm:.0f} rpm · {c.total_kw / comet.HP_TO_KW:.1f} HP")
+
+
 def calc_spray(cfg: dict) -> dict:
     r = station.evaluate(station.from_dict(cfg))
     bottom = next((c for c in r.cavity if c.surface == "bottom"), None)
@@ -130,8 +140,9 @@ def calc_spray(cfg: dict) -> dict:
                            f"{r.point.flow_lpm * (1 + duty):.0f} L/min @ {r.point.pump_pressure_bar * (1 + duty):.1f} bar", "ok"))
         fits = altamira_tx.select(r.point.flow_lpm * (1 + duty), r.point.pump_pressure_bar * (1 + duty))
         cards.append(_card("Catalog pump (Altamira TX)",
-                           f"{fits[0].model.code} · {fits[0].model.hp:g} HP" if fits else "none: needs a plunger pump",
+                           f"{fits[0].model.code} · {fits[0].model.hp:g} HP" if fits else "none: see the Comet plunger pumps",
                            "" if fits else "warn"))
+        cards.append(_comet_card(r.point.flow_lpm * (1 + duty), r.point.pump_pressure_bar * (1 + duty)))
     cards += [
         _card("Nozzle pressure", f"{r.point.nozzle_pressure_bar:.0f} bar"),
         _card("Flow", f"{r.point.flow_lpm:.0f} L/min"),
@@ -172,8 +183,9 @@ def calc_rinse(cfg: dict) -> dict:
         cards.append(_card("Pocket bars tilt", f"{o.cavity_tilt_deg:g}°"))
     fits = altamira_tx.select(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m))
     cards.append(_card("Catalog pump (Altamira TX)",
-                       f"{fits[0].model.code} · {fits[0].model.hp:g} HP" if fits else "none: needs a plunger pump",
+                       f"{fits[0].model.code} · {fits[0].model.hp:g} HP" if fits else "none: see the Comet plunger pumps",
                        "" if fits else "warn"))
+    cards.append(_comet_card(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m)))
     rec = d.recommended
     if rec is not None and (rec.code, rec.oscillating) != (o.code, o.oscillating):
         cards.append(_card("hydrokit recommends",
