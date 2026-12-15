@@ -16,13 +16,14 @@ sides = 1                    # only the front face needs rinsing
 max_bars = 4                 # jet directions: 2 tilted along travel, 2 along the pipe
 pipes_per_side = 2           # rigid pipes that carry them (4 nozzles each)
 
-[manual_reference]           # how it is done by hand today (hypothetical)
-pressure_bar = 110           # 1600 psi washer
-flow_lpm = 5.7
-seconds_per_part = 60
+[manual_reference]           # reference test with a hand pressure washer
+pressure_bar = 110           # 1600 psi
+flow_lpm = 14                # 840 L/h (rated flow of the washer)
+seconds_per_part = 50
 area_m2 = 1.2
-spray_angle_deg = 25
-distance_m = 2.0             # farthest lance distance that still cleans (test it)
+spray_angle_deg = 0          # red 0° tip
+distance_m = 2.5             # still cleans the thick grease (10 % degreaser)
+fails_at_m = 3.0             # leaves grease spots
 
 [cavity]                     # deepest pocket to rinse (optional)
 width_m = 0.30
@@ -33,6 +34,7 @@ dose_factor = 1.0            # dose ≥ manual dose × this
 min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a rule
 impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
 min_nozzle_pressure_bar = 10 # jet speed for thick grease; adjust after a test
+air_attenuation_m = 3.0      # jet force lost in air; calibrate with a second test
 overlap = 0.3                # at the nearest distance
 max_overspray = 0.10         # at most 10 % of the water may miss the part
 rotary = false
