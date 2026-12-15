@@ -92,7 +92,7 @@
 </head>
 <body>
 <header>
-  <h1>hydrokit</h1>
+  <h1>hydrokit <small style="font-size:12px;font-weight:400;color:#888">v__VERSION__</small></h1>
   <span>Engineering calculations for hydraulic systems and water treatment</span>
 </header>
 <nav id="tabs" role="tablist" aria-label="Calculation modules"></nav>
@@ -300,8 +300,7 @@ const MODULES = {
         { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
       ]},
       { title: "Bars", fields: [
-        { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.5, min: 0.01, h: "Sets the nozzle spacing" },
-        { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.8, min: 0.01, h: "Checked for impact" },
+        { k: "bars.distance_min_m", l: "Distance from the bars to the part face", t: "num", u: "m", d: 0.5, min: 0.01, h: "Sets the nozzle spacing; the pocket depth is added for its bottom" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "1" },
         { k: "bars.max_bars", l: "Jet directions", t: "int", d: 4, min: 1, h: "Groups of nozzles with their own angle, both sides together" },
         { k: "bars.pipes_per_side", l: "Rigid pipes per side", t: "int", d: 2, min: 0, h: "Pipes that carry those nozzles (mixed angles on one pipe); 0 = one pipe per direction" },
@@ -329,7 +328,7 @@ const MODULES = {
       { title: "Pump and supply pipe", fields: [
         { k: "pump.max_pressure_bar", l: "Highest pump pressure", t: "num", u: "bar", d: 150, h: "≤ 25 bar: multistage centrifugal; up to ~150 bar: plunger pump like a pressure washer" },
         { k: "pump.margin", l: "Margin for the supplier", t: "pct", d: 0.1 },
-        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.6 },
+        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.7 },
         { k: "supply_pipe.length_m", l: "Pipe length pump → bars", t: "num", u: "m", d: 8 },
         { k: "supply_pipe.material", l: "Pipe material", t: "select", o: ["stainless", "pvc", "galvanized", "rubber_hose"], d: "stainless" },
         { k: "supply_pipe.fittings_k", l: "Fittings (sum of K)", t: "num", d: 6 },
@@ -339,7 +338,7 @@ const MODULES = {
         { k: "rules.min_impact_bar", l: "Minimum impact, farthest surface", t: "num", u: "bar", d: 0, h: "0 = not a rule" },
         { k: "rules.impact_factor", l: "Impact vs hand lance", t: "num", u: "×", d: 1, h: "1 = hit as hard as the lance; 0 = not a rule. Enter the lance's real tip angle" },
         { k: "rules.min_nozzle_pressure_bar", l: "Minimum nozzle pressure", t: "num", u: "bar", d: 10, h: "Jet speed for thick grease: irrigation ~3 bar failed, washer 110 bar works. Adjust after a test" },
-        { k: "rules.energy_factor", l: "Jet energy vs by hand", t: "num", u: "×", d: 0, h: "0 = not a rule (soak and degreaser do the cleaning)" },
+        { k: "rules.max_overspray", l: "Water allowed off the part", t: "pct", d: 0.1, h: "Fans that spray past the part edges waste water" },
         { k: "rules.oscillation_stroke_m", l: "Oscillating bar stroke", t: "num", u: "m", d: 0.25, h: "0 = fixed bars only" },
         { k: "rules.max_strokes_per_min", l: "Oscillation limit", t: "num", u: "strokes/min", d: 30 },
       ]},
@@ -378,7 +377,7 @@ const MODULES = {
         { k: "pump.max_pressure_bar", l: "Max. pressure", t: "num", u: "bar", d: 150, show: ["pump.kind", "plunger"] },
         { k: "pump.points_lpm_bar", l: "Curve", t: "points", h: "One point per line: flow L/min, pressure bar", d: [[0, 22], [40, 20], [80, 15], [120, 6]], show: ["pump.kind", "curve"] },
         { k: "pump.name", l: "Pump", t: "text", d: "pump", show: ["pump.kind", "curve"] },
-        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.6, h: "For the motor estimate" },
+        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.7, h: "For the motor estimate" },
       ]},
       { title: "Pipe from pump to bars", toggle: true, fields: [
         { k: "pipe.length_m", l: "Length", t: "num", u: "m", d: 8 },
