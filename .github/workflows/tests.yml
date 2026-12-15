@@ -21,3 +21,4 @@ jobs:
       - run: hydrokit water report examples/water/hypothetical_well_potable.toml
       - run: hydrokit well report examples/pumping/well_to_tank.toml
       - run: hydrokit house report examples/building/house_three_bathrooms.toml
+      - run: hydrokit wastewater report examples/wastewater/machining_shop.toml --strict
