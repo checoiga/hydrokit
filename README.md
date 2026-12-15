@@ -22,7 +22,7 @@ not work:
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.10). Every model is tested against hand
+> Status: active development (v0.11). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -254,9 +254,10 @@ height_m = 1.0
 conveyor_speed_m_min = 1.5
 
 [bars]
-distance_min_m = 0.15   # bar to the nearest surface (sets the nozzle spacing)
-distance_max_m = 0.45   # bar to the farthest surface (checked for impact)
-sides = 2
+distance_min_m = 0.5    # bar to the part face (sets the nozzle spacing)
+sides = 1               # front only
+max_bars = 4            # jet directions
+pipes_per_side = 2      # rigid pipes that carry them
 
 [manual_reference]      # 1600 psi washer, lance 2 m from the part
 pressure_bar = 110
@@ -297,6 +298,10 @@ Rules:
   lance distance; the pump needed changes a lot with it;
 * pocket walls and bottom reached: bars tilted along travel and along the bar,
   with the smallest tilt that works;
+* no more than `max_overspray` (10 %) of the water may land outside the part:
+  end fans finish at the part edges and jets tilted along the pipe aim inside;
+* with a pocket, the farthest surface is its bottom: the bar-to-face distance
+  plus the pocket depth (no separate input needed);
 * rigid, fixed bars by default, and no more than `max_bars` in total (4 by
   default, in `[bars]`); with two bars per side they are tilted against and
   with travel, and the fan opens along the bar to reach the pocket's end walls;
