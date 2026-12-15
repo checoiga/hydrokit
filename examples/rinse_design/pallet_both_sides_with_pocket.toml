@@ -14,7 +14,8 @@ max_temperature_c = 40       # plastic: no hot water
 distance_min_m = 0.5         # bar to the nearest surface of the part
 distance_max_m = 0.8         # bar to the farthest surface to rinse
 sides = 1                    # only the front face needs rinsing
-max_bars = 4                 # total, both sides together (rigid, fixed pipes)
+max_bars = 4                 # jet directions: 2 tilted along travel, 2 along the pipe
+pipes_per_side = 2           # rigid pipes that carry them (4 nozzles each)
 
 [manual_reference]           # how it is done by hand today (hypothetical)
 pressure_bar = 110           # 1600 psi washer
