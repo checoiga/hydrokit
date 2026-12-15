@@ -22,7 +22,7 @@ not work:
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.9). Every model is tested against hand
+> Status: active development (v0.10). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -243,6 +243,56 @@ What it shows:
   curve at ~20 bar with a third of the motor, hits even the pocket bottom
   harder than the distant lance hits the face. A high-pressure plunger pump is
   not needed for this part.
+
+### Rinse designer: from the manual method to the automatic station
+
+Describe the job and how it is done by hand; hydrokit chooses the rest.
+
+```toml
+[part]
+height_m = 1.0
+conveyor_speed_m_min = 1.5
+
+[bars]
+distance_min_m = 0.15   # bar to the nearest surface (sets the nozzle spacing)
+distance_max_m = 0.45   # bar to the farthest surface (checked for impact)
+sides = 2
+
+[manual_reference]      # 1600 psi washer, lance 2 m from the part
+pressure_bar = 110
+flow_lpm = 5.7
+seconds_per_part = 60
+area_m2 = 1.2
+distance_m = 2.0
+
+[cavity]                # optional
+width_m = 0.30
+depth_m = 0.25
+```
+
+```bash
+hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml --station-out my_station.toml
+```
+
+It tries flat fans (15°, 25°, 40°, 65°) and rotary nozzles, on fixed and on
+oscillating bars, at every stock size and pressure up to the pump limit, and
+keeps the layout with the least power that meets every rule:
+
+* water dose per face ≥ the manual dose (L/m²) × `dose_factor`;
+* nozzle spacing set at the nearest distance, 30 % overlap;
+* peak impact at the farthest surface and at the bottom of the pocket no lower
+  than the hand lance gives (and `min_impact_bar`, if set);
+* pocket walls and bottom reached: bars tilted along travel and along the bar,
+  with the smallest tilt that works;
+* oscillating bars only if the drive needs ≤ 30 strokes/min, and they must save
+  enough power to justify moving parts;
+* bars and supply pipe sized for ≤ 5 % flow difference and ≤ 3 m/s.
+
+The answer lists the nozzle code and quantity, nozzles per bar, the angle of
+each bar, the bar and supply pipe sizes, and **the pump flow and pressure to
+take to the supplier**, with the other options it considered. The chosen layout
+is also written as a station file so it can be fine-tuned bar by bar. In the
+browser, use the **Rinse designer** tab.
 
 ### Size the pump: flow and pressure to ask for
 
