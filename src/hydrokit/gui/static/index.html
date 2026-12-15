@@ -295,7 +295,9 @@ const MODULES = {
       { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "Rinse design" }] },
       { title: "Part and conveyor", fields: [
         { k: "part.height_m", l: "Height to rinse", t: "num", u: "m", d: 1.0, min: 0.01 },
-        { k: "part.conveyor_speed_m_min", l: "Conveyor speed", t: "num", u: "m/min", d: 1.5, min: 0.01 },
+        { k: "part.conveyor_speed_m_min", l: "Conveyor speed", t: "num", u: "m/min", opt: true, min: 0.01, h: "Leave empty: hydrokit suggests it from the hand rinse time + the margin below" },
+        { k: "part.rinse_time_margin_pct", l: "Extra rinse time over the hand rinse", t: "num", u: "%", d: 25, min: 0, h: "Each part stays under the spray the hand rinse time + this %" },
+        { k: "part.length_m", l: "Part length along travel", t: "num", u: "m", opt: true, h: "Empty: hand-rinsed area ÷ height" },
         { k: "part.pitch_m", l: "Distance between parts", t: "num", u: "m", opt: true },
         { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
       ]},
@@ -304,6 +306,12 @@ const MODULES = {
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "1" },
         { k: "bars.max_bars", l: "Jet directions", t: "int", d: 4, min: 1, h: "Groups of nozzles with their own angle, both sides together" },
         { k: "bars.pipes_per_side", l: "Rigid pipes per side", t: "int", d: 2, min: 0, h: "Pipes that carry those nozzles (mixed angles on one pipe); 0 = one pipe per direction" },
+      ]},
+      { title: "Search for the smallest pump (tries many pipe positions, 2–4 min)", toggle: true, fields: [
+        { k: "search.distance_from_m", l: "Nearest pipe distance to try", t: "num", u: "m", d: 0.10, min: 0.02, h: "Multi-start + descent: moves the pipes and changes how many, keeps the least pump power" },
+        { k: "search.distance_to_m", l: "Farthest pipe distance to try", t: "num", u: "m", d: 0.80, min: 0.05 },
+        { k: "search.zones", l: "Zones to explore", t: "int", d: 4, min: 1, h: "Each zone gets its own random starts and descent" },
+        { k: "search.seed", l: "Random seed", t: "int", d: 1, min: 0, h: "Change it to check the result holds" },
       ]},
       { title: "Nozzles", fields: [
         { k: "rules.rotary", l: "I can get rotary nozzles", t: "bool", d: false, h: "Off: only conventional quick-connect tips are recommended" },
