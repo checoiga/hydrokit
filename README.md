@@ -275,7 +275,8 @@ hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml -
 ```
 
 It tries the usual quick-connect flat-fan tips (15° yellow, 25° green, 40°
-white, 65° black) and rotary nozzles, on fixed and on oscillating bars, at
+white, 65° black) — and rotary nozzles too if `rotary = true` (off by default,
+for when they are hard to get) — on fixed and on oscillating bars, at
 every stock size and pressure up to the pump limit, and keeps the layout with
 the least water (then the least power) that meets every rule. You can
 narrow the choice to what your supplier has: `nozzle_types` ("flat" for any
