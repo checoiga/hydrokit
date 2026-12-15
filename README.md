@@ -22,7 +22,7 @@ not work:
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.7). Every model is tested against hand
+> Status: active development (v0.8). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -244,6 +244,24 @@ What it shows:
   harder than the distant lance hits the face. A high-pressure plunger pump is
   not needed for this part.
 
+### Spray bars: length and pipe diameter
+
+The bar length follows from the part height: the nozzles needed to cover it,
+their spacing, and an allowance at each end. The pipe diameter is solved
+nozzle by nozzle: friction lowers the pressure towards the far end, the
+velocity drop after each outlet gives some of it back, and each nozzle sprays
+Q = K·√p at its own pressure. The tool picks the smallest standard pipe
+(schedule 40 or 80, 1/2" minimum for stiffness) that keeps the flow
+difference between nozzles within 5 % and the inlet velocity under 5 m/s,
+for end- or centre-fed bars, and checks a bar you already have.
+
+```bash
+hydrokit spray manifold --nozzle iso:08 --pressure 3 --count 12 --spacing 0.1
+# Bar pipe: 1/2" schedule 40 (15.8 mm), end-fed
+# Inlet 37.9 L/min at 3.2 m/s and 3.01 bar; 0.1% flow difference between nozzles
+# Bar length: 120 cm including 5 cm at each end
+```
+
 ### Cavities (pockets, cups, recesses)
 
 A pocket is analysed in two sections through its axis: along the conveyor
@@ -285,6 +303,9 @@ tilt_deg = 0                # along travel, + = aimed downstream
 cross_tilt_deg = 0          # along the bar, for pocket walls facing the bar ends
 overlap = 0.3               # or count = N to fix the number of nozzles
 oscillating = false         # true: the bar sweeps the gaps between nozzles
+feed = "end"                # bar pipe fed at "end" or "center"
+schedule = "40"             # "40" or "80"
+# bar_diameter_mm = 15.8    # give it to check an existing bar
 
 [pump]
 kind = "plunger"            # or "curve" with points_lpm_bar / points_lpm_m
