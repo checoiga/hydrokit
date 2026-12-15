@@ -10,6 +10,7 @@
     hydrokit gui            # all of the above in the browser
     hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
+    hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml
     hydrokit spray compare examples/spray/*.toml
     hydrokit spray nozzle hp:25030 --pressure 100
     hydrokit spray impact turbo:030:20 --pressure 15 --distances 10 25 50
@@ -19,13 +20,14 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 from hydrokit.building import booster
 from hydrokit.building.fixtures import Dwelling
 from hydrokit.hydraulics import pumps
 from hydrokit.pumping import irrigation, well
-from hydrokit.spray import impact, manifold, nozzles, station
+from hydrokit.spray import designer, impact, manifold, nozzles, station
 from hydrokit.treatment import chlorination, report
 from hydrokit.wastewater import machining
 
@@ -132,6 +134,14 @@ def _spray_station(args: argparse.Namespace) -> int:
     result = station.evaluate(station.load(args.config))
     print(station.report(result))
     return 1 if args.strict and result.warnings else 0
+
+
+def _spray_design(args: argparse.Namespace) -> int:
+    d = designer.design(designer.load(args.config))
+    print(designer.render(d))
+    if args.station_out and d.best is not None:
+        Path(args.station_out).write_text(designer.station_toml(d), encoding="utf-8")
+    return 0 if d.best is not None else 1
 
 
 def _spray_compare(args: argparse.Namespace) -> int:
@@ -249,6 +259,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("config")
     p.add_argument("--strict", action="store_true", help="exit with 1 if there are warnings")
     p.set_defaults(func=_spray_station)
+    p = spray.add_parser("design", help="choose nozzles, bars, pipes and pump duty from a short brief")
+    p.add_argument("config")
+    p.add_argument("--station-out", help="also write the chosen layout as a station TOML file")
+    p.set_defaults(func=_spray_design)
     p = spray.add_parser("compare", help="compare station designs side by side")
     p.add_argument("configs", nargs="+")
     p.set_defaults(func=_spray_compare)

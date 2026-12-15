@@ -14,4 +14,4 @@ hydrokit.gui          local web interface (`hydrokit gui`)
 hydrokit.spray        application: conveyor spray washing and rinsing of parts
 """
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
