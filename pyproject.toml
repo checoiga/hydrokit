@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hydrokit"
-version = "0.6.0"
+version = "0.7.0"
 description = "Engineering calculations for hydraulic systems and water treatment"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -25,6 +25,9 @@ hydrokit = "hydrokit.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"hydrokit.gui" = ["static/*.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

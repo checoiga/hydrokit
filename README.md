@@ -22,7 +22,7 @@ not work:
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.6). Every model is tested against hand
+> Status: active development (v0.7). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -36,6 +36,24 @@ pytest
 ```
 
 No runtime dependencies: only the Python 3.11+ standard library.
+
+## Use it in the browser
+
+```bash
+hydrokit gui
+```
+
+opens `http://localhost:8765` with one tab per calculator: home booster, well
+pumping, water treatment, wastewater and spray rinse. Each tab has the inputs
+on the left (units and help on every field, optional sections that switch on
+and off, lists of pipes, pumps or spray bars) and the results on the right:
+the key numbers as cards, warnings highlighted, and the full report. Results
+update as you type; invalid values are marked next to the field. You can load
+the examples, download your inputs as a TOML file for the command line, copy
+the report or print it.
+
+The server binds to 127.0.0.1 only and uses no external libraries or
+internet: everything runs on your computer.
 
 ## What is inside
 
