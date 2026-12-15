@@ -354,6 +354,11 @@ an angle or a size in the Nozzles menus and everything is recalculated, with
 hydrokit's own recommendation shown next to your choice. Station files accept
 `vj:65:25` and `meg:15:4`.
 
+`impact_safety_pct` (GUI: *Safety margin on jet force*) adds a margin of error
+on the force rule: 10 means the jets must hit 10 % harder than the hand lance at
+the farthest surface. The results show the force reached against the lance in
+%; it is often above the asked margin because tip sizes come in steps.
+
 By default the nozzle pressure is at least 10 bar (`min_nozzle_pressure_bar`):
 the impact model alone would accept large low-pressure fans, but slow drops did
 not lift thick grease in field tests.
@@ -369,6 +374,20 @@ whose curve passes above the duty point, smallest motor first, and where each
 will really run with fixed nozzles (always a bit above the duty: trim with a
 variable-speed drive or a bypass). When no model reaches the duty, the report
 says a plunger pump is needed. Confirm the choice with the manufacturer.
+
+`hydrokit.catalogs.comet` holds 176 Comet positive-displacement pumps from the
+public datasheets on cometdemexico.mx: plunger pumps (AXD, AXS, BXD, FWS2, FWD2,
+LW, LWS, LWD, LWD-K, RWS, TW, TWN, TWS up to 700 bar, VRX, ZWD and the MTP RW
+motor pumps), YA piston pumps and membrane pumps (P 48, BP 60 K, APS, IDS, up
+to 259 L/min). Plunger pumps are stored at their rated point; membrane and YA
+pumps keep their datasheet curve (flow and power at each pressure).
+`comet.select(flow, pressure)` finds the pumps that give the duty alone or up to
+four in parallel, slowed down to the exact flow with pulleys or a
+variable-speed drive (flow ∝ speed), fewest pumps and least power first.
+Gasoline-engine models are left out unless `include_gas=True`. Two datasheet
+figures that cannot be right are corrected and flagged (RWS 5035 E power,
+ZWD 3040 G pressure). The rinse designer, the pump-sizing report and the GUI
+show the best Comet choice next to the Altamira one.
 
 ### Size the pump: flow and pressure to ask for
 
