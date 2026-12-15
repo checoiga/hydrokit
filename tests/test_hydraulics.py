@@ -1,7 +1,8 @@
 import pytest
 
-from spraywash import nozzles, power, pumps, thermal
-from spraywash.pipes import Pipe, friction_factor, water_viscosity
+from hydrokit.hydraulics import power, pumps, thermal
+from hydrokit.spray import nozzles
+from hydrokit.hydraulics.pipes import Pipe, friction_factor, water_viscosity
 
 
 def test_water_viscosity_at_20c():

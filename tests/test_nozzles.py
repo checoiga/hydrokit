@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from spraywash import nozzles
+from hydrokit.spray import nozzles
 
 
 def test_flow_follows_square_root_of_pressure():

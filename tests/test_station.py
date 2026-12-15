@@ -2,9 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from spraywash import cli, station
+from hydrokit import cli
+from hydrokit.spray import station
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "spray"
 
 
 def _eval(name: str) -> station.StationResult:
@@ -105,12 +106,12 @@ def test_missing_wall_suggests_tilts():
 
 
 def test_cli_commands_run(capsys):
-    assert cli.main(["station", str(EXAMPLES / "panel_rinse_plunger_turbo_oscillating.toml")]) == 0
+    assert cli.main(["spray", "station", str(EXAMPLES / "panel_rinse_plunger_turbo_oscillating.toml")]) == 0
     out = capsys.readouterr().out
     assert "Operating point" in out and "Cavity" in out
-    assert cli.main(["nozzle", "hp:25030", "--pressure", "100"]) == 0
-    assert cli.main(["impact", "turbo:030:20", "--pressure", "15", "--distances", "10", "25"]) == 0
+    assert cli.main(["spray", "nozzle", "hp:25030", "--pressure", "100"]) == 0
+    assert cli.main(["spray", "impact", "turbo:030:20", "--pressure", "15", "--distances", "10", "25"]) == 0
     files = sorted(str(p) for p in EXAMPLES.glob("*.toml"))
-    assert cli.main(["compare", *files]) == 0
+    assert cli.main(["spray", "compare", *files]) == 0
     out = capsys.readouterr().out
     assert out.count("\n| ") >= len(files)

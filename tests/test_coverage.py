@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from spraywash.coverage import layout_bar, spray_width
+from hydrokit.spray.coverage import layout_bar, spray_width
 
 
 def test_spray_width_by_hand():

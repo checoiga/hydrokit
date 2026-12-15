@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from spraywash import cavity, impact, nozzles
+from hydrokit.spray import cavity, impact, nozzles
 
 
 # ---- rotary nozzles and impact -------------------------------------------------
