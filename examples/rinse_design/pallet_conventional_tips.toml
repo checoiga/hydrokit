@@ -34,6 +34,7 @@ dose_factor = 1.0            # dose ≥ manual dose × this
 min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a rule
 impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
 impact_safety_pct = 0        # extra jet force over the lance, % (10 = 10 % harder, for margin)
+impact_max_pct = 0           # upper limit over the lance, % (0 = no limit)
 min_nozzle_pressure_bar = 10 # jet speed for thick grease; adjust after a test
 air_attenuation_m = 3.0      # jet force lost in air; calibrate with a second test
 overlap = 0.3                # at the nearest distance
