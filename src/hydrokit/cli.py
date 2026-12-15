@@ -13,6 +13,7 @@
     hydrokit spray compare examples/spray/*.toml
     hydrokit spray nozzle hp:25030 --pressure 100
     hydrokit spray impact turbo:030:20 --pressure 15 --distances 10 25 50
+    hydrokit spray manifold --nozzle hp:40010 --pressure 100 --count 8 --spacing 0.12
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from hydrokit.building import booster
 from hydrokit.building.fixtures import Dwelling
 from hydrokit.hydraulics import pumps
 from hydrokit.pumping import irrigation, well
-from hydrokit.spray import impact, nozzles, station
+from hydrokit.spray import impact, manifold, nozzles, station
 from hydrokit.treatment import chlorination, report
 from hydrokit.wastewater import machining
 
@@ -148,6 +149,20 @@ def _spray_impact(args: argparse.Namespace) -> int:
     return 0
 
 
+def _spray_manifold(args: argparse.Namespace) -> int:
+    n = nozzles.parse(args.nozzle)
+    q = n.flow(args.pressure)
+    r = manifold.size(n.k, args.count, args.spacing, q, args.feed, args.schedule, min_nominal=args.min_size)
+    print(f"{args.count} × {n.name} at {args.pressure:g} bar ({q:.2f} L/min each), spaced {args.spacing * 100:g} cm")
+    print(f"Bar pipe: {r.nominal} schedule {args.schedule} ({r.diameter_mm:g} mm), {args.feed}-fed")
+    print(f"Inlet {r.inlet_flow_lpm:.1f} L/min at {r.inlet_velocity_m_s:.1f} m/s and {r.inlet_pressure_bar:.2f} bar; "
+          f"{r.flow_variation:.1%} flow difference between nozzles")
+    print(f"Bar length: {((args.count - 1) * args.spacing + 0.10) * 100:.0f} cm including 5 cm at each end")
+    for w in r.warnings:
+        print("Warning:", w)
+    return 0
+
+
 def _spray_nozzle(args: argparse.Namespace) -> int:
     n = nozzles.parse(args.spec)
     q = n.flow(args.pressure)
@@ -242,6 +257,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pressure", type=float, required=True, help="bar")
     p.add_argument("--distances", type=float, nargs="+", default=[10, 15, 25, 40, 50], help="cm")
     p.set_defaults(func=_spray_impact)
+    p = spray.add_parser("manifold", help="diameter and length of a spray bar")
+    p.add_argument("--nozzle", required=True, help='e.g. "hp:40010", "turbo:025:20"')
+    p.add_argument("--pressure", type=float, required=True, help="nozzle pressure, bar")
+    p.add_argument("--count", type=int, required=True, help="nozzles on the bar")
+    p.add_argument("--spacing", type=float, required=True, help="m between nozzles")
+    p.add_argument("--feed", choices=["end", "center"], default="end")
+    p.add_argument("--schedule", choices=["40", "80"], default="40")
+    p.add_argument("--min-size", default='1/2"', help='smallest pipe accepted, e.g. 1/2"')
+    p.set_defaults(func=_spray_manifold)
+
     p = spray.add_parser("nozzle", help="flow and impact of one nozzle")
     p.add_argument("spec", help='e.g. "hp:25030", "turbo:030:20", "iso:04"')
     p.add_argument("--pressure", type=float, required=True, help="bar")
