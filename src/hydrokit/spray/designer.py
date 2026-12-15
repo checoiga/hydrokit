@@ -71,7 +71,7 @@ class Brief:
     nozzle_pressure_bar: float | None = None  # fix it, or let the designer choose
     fan_angles: list[int] = field(default_factory=lambda: list(FAN_ANGLES))
     min_size: float = 1.5  # smaller orifices clog with recirculated rinse water
-    rotary: bool = True  # also consider rotary (turbo) nozzles
+    rotary: bool = False  # include rotary (turbo) nozzles in the recommendation (only if you can buy them)
     nozzle_types: str = "all"  # "all", "flat" (any conventional tip), "rotary", or one angle: "15", "25", "40", "65"
     size: float | None = None  # force one tip size (US gal/min at 4000 psi); None = choose
     bar_mode: str = "auto"  # "auto", "fixed" or "oscillating"
