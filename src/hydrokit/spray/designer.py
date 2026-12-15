@@ -38,6 +38,7 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..catalogs import altamira_tx
 from ..hydraulics import pumps
 from ..hydraulics.pipes import Pipe
 from ..units import gpm_to_lpm
@@ -567,6 +568,8 @@ def render(d: Design) -> str:
     worst_var = max((br.pipe.flow_variation for br in r.bars if br.pipe), default=0.0)
     lines.append(f"| Flow difference along a bar | {worst_var:.1%} | – | ≤ 5 % |")
     lines.append("")
+    lines += altamira_tx.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m),
+                                          o.pressure_bar)
     lines += _recommendation_section(d)
     lines += _size_table(d)
     lines += _conventional_section(d) if not d.brief.restricted else []
@@ -580,7 +583,7 @@ def render(d: Design) -> str:
     lines += ["---", "", "Full station check of the chosen layout:", ""]
     full = station.report(station.evaluate(_station(b, o.result.bars[0].bar.nozzle, o.pressure_bar,
                                                     o.cavity_tilt_deg, b.distance_min_m, d.supply, True,
-                                                    o.oscillating)))
+                                                    o.oscillating)), catalog=False)
     lines += ["#" + ln if ln.startswith("#") else ln for ln in full.splitlines()[1:]]
     return "\n".join(lines).rstrip() + "\n"
 
