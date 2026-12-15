@@ -164,7 +164,7 @@ def render_candidates(flow_lpm: float, pressure_bar: float, nozzle_pressure_bar:
     if not cands:
         top = max((m.head_shutoff_m for m in models()), default=0) / BAR_TO_M
         lines += [f"- No TX model reaches {flow_lpm:.0f} L/min at {pressure_bar:.1f} bar "
-                  f"(the series goes up to about {top:.0f} bar at shut-off): this duty needs a plunger pump.", ""]
+                  f"(the series goes up to about {top:.0f} bar at shut-off): this duty needs a plunger pump (see the Comet table).", ""]
         return lines
     lines += ["| Model | Motor | Head at duty | Runs at (fixed nozzles) | Shaft power | Motor OK |",
               "|---|---|---|---|---|---|"]
