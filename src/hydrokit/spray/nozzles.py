@@ -63,7 +63,7 @@ class Nozzle:
     pattern: str = "flat_fan"
     max_pressure_bar: float | None = None
     jet_half_angle_deg: float = 1.5  # a "0°" jet still opens: ~3° cone (field observation)
-    thickness_angle_deg: float = 3.0
+    thickness_angle_deg: float = 5.0  # fits Spraying Systems' unit impact table at 12 in (15°–80°)
 
     PATTERNS = ("flat_fan", "full_cone", "solid_stream", "rotary")
 

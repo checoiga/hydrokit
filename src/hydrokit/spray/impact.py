@@ -18,6 +18,17 @@ Model:
    default. It can be calibrated from two field tests at different distances
    with `calibrate_attenuation`.
 
+3. A flat fan is weakest at its edge. At an angle θ off the centre line the
+   jet travels d / cos θ, the sheet is spread over more area (cos² θ) and is
+   thicker (cos θ), and it hits at a slant (cos θ): the normal impact at the
+   edge is the mean impact × cos⁴(θ) × tan(θ)/θ, with θ = half the spray angle.
+   About 97 % for a 15° fan, 81 % for 40°, 59 % for 65° and 16 % for 110°.
+   `edge_impact_bar` gives it; the rinse designer uses it as the reference.
+4. The sheet thickness (5°) is set so the mean impact at 12 in (30 cm)
+   matches Spraying Systems' published unit impact per square inch for flat
+   fans (30 % of the total at 15°, 18 % at 25°, 12 % at 40°, 7 % at 65°, 5 % at
+   80°).
+
 Field reference (hypothetical-free summary of a user test): a 1600 psi,
 14 L/min washer with a red 0° tip cleaned thick grease after a degreaser soak
 at 2.5 m and left spots at 3 m. The model's value for that lance at 2.5 m is
@@ -91,6 +102,64 @@ def peak_impact_bar(nozzle: Nozzle, pressure_bar: float, distance_m: float,
                     attenuation_m: float | None = None) -> float:
     force = impact_force(nozzle.flow(pressure_bar), pressure_bar) * air_factor(distance_m, attenuation_m)
     return force / struck_area_m2(nozzle, pressure_bar, distance_m) / PA_PER_BAR
+
+
+def edge_factor(nozzle: Nozzle) -> float:
+    """Normal impact at the edge of a flat fan over its mean impact: cos⁴θ·tanθ/θ.
+    1 for solid streams and cones."""
+    if nozzle.pattern != "flat_fan" or nozzle.spray_angle_deg <= 0:
+        return 1.0
+    t = math.radians(nozzle.spray_angle_deg) / 2.0
+    return math.cos(t) ** 4 * math.tan(t) / t
+
+
+def edge_path_m(nozzle: Nozzle, distance_m: float) -> float:
+    """Distance from the orifice to the edge of the fan on a surface distance_m away."""
+    if nozzle.pattern != "flat_fan" or nozzle.spray_angle_deg <= 0:
+        return distance_m
+    return distance_m / math.cos(math.radians(nozzle.spray_angle_deg) / 2.0)
+
+
+def edge_impact_bar(nozzle: Nozzle, pressure_bar: float, distance_m: float,
+                    attenuation_m: float | None = None) -> float:
+    """Impact at the weakest point of the spray on a surface distance_m away:
+    the edge of a fan (longer path, spread and slanted), the jet itself otherwise."""
+    base = peak_impact_bar(nozzle, pressure_bar, distance_m, attenuation_m)
+    extra = air_factor(edge_path_m(nozzle, distance_m) - distance_m, attenuation_m)
+    return base * edge_factor(nozzle) * extra
+
+
+def fan_impact_at_bar(nozzle: Nozzle, pressure_bar: float, surface_m: float, offset_m: float,
+                      attenuation_m: float | None = None) -> float:
+    """Normal impact of one flat fan at a point offset_m from its centre line, on
+    a surface surface_m away: mean × tanθm/θm × cos⁴θ, with the extra path in
+    air. 0 outside the fan."""
+    t_max = math.radians(nozzle.spray_angle_deg) / 2.0
+    t = math.atan2(abs(offset_m), surface_m)
+    if t > t_max + 1e-9:
+        return 0.0
+    mean = peak_impact_bar(nozzle, pressure_bar, surface_m, attenuation_m)
+    extra = air_factor(surface_m / math.cos(t) - surface_m, attenuation_m)
+    return mean * math.tan(t_max) / t_max * math.cos(t) ** 4 * extra
+
+
+def weakest_impact_bar(nozzle: Nozzle, pressure_bar: float, surface_m: float,
+                       rows: list[list[float]], height_m: float, samples: int = 61,
+                       attenuation_m: float | None = None) -> float:
+    """Weakest impact over the height of the part. rows: one list of nozzle
+    centre heights per jet direction. The fans of one direction hit at the same
+    time and add up (overlap); different directions hit at different moments,
+    so each point keeps the strongest of them. Flat fans only; other patterns
+    return their peak impact."""
+    if nozzle.pattern != "flat_fan" or nozzle.spray_angle_deg <= 0:
+        return peak_impact_bar(nozzle, pressure_bar, surface_m, attenuation_m)
+    worst = math.inf
+    for i in range(samples):
+        y = height_m * i / (samples - 1)
+        best = max(sum(fan_impact_at_bar(nozzle, pressure_bar, surface_m, y - c, attenuation_m) for c in row)
+                   for row in rows)
+        worst = min(worst, best)
+    return worst
 
 
 def mean_impact_bar(nozzle: Nozzle, pressure_bar: float, distance_m: float,

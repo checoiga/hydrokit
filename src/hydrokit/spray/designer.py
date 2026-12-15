@@ -13,10 +13,17 @@ Design rules (all can be changed in the brief):
 * Nozzle spacing is set at the NEAREST distance, where the fans are
   narrowest, so the pattern still overlaps there (30 % by default). Farther
   surfaces get more overlap.
-* Peak impact at the FARTHEST distance (and at the worst point of a cavity)
-  must be at least min_impact_bar and impact_factor × the hand lance's peak
+* Impact at the WEAKEST point of the part, on the farthest surface and on the
+  bottom of a cavity: each fan falls off toward its edge (cos⁴θ: longer path,
+  wider, thicker and slanted sheet; see impact.fan_impact_at_bar), the fans of
+  one row add where they overlap, and the top and bottom of the part get the
+  edge of one fan only. It must be at least min_impact_bar and impact_factor × the hand lance's peak
   (1 by default: field tests showed low-pressure sprays do not remove thick
   grease that the lance removes). Give the lance's real tip angle.
+* Useful reach: the path from a fan nozzle to the edge of its fan on the
+  farthest surface ≤ max_fan_distance_m (0.5 m by default; Spraying Systems
+  gives 15–20 cm as ideal for cleaning and publishes impact at 30 cm; a fan
+  sheet breaks into drops farther out). 0 = no limit.
 * Nozzle pressure ≥ min_nozzle_pressure_bar (10 bar by default, about 45 m/s
   of jet speed against ~25 m/s for irrigation sprays and ~150 m/s for a
   pressure washer): the momentum model alone would accept big low-pressure
@@ -79,6 +86,7 @@ class Brief:
     impact_factor: float = 1.0  # impact ≥ this × the hand lance peak (use the lance's real tip); 0 = not a rule
     impact_safety_pct: float = 0.0  # extra force over the lance, in %: 10 = nozzles hit 10 % harder
     impact_max_pct: float = 0.0  # upper limit over the lance, in %: 30 = at most 30 % harder; 0 = no limit
+    max_fan_distance_m: float = 0.5  # orifice to the fan edge on the farthest surface; 0 = no limit
     min_nozzle_pressure_bar: float = 10.0  # jet speed matters for thick grease: low-pressure sprays failed in tests
     overlap: float = 0.3
     max_pump_bar: float = 150.0  # 25 bar keeps it within multistage centrifugal pumps; ~150 = pressure-washer class
@@ -348,6 +356,49 @@ def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pip
     return Pipe(brief.supply_length_m, d, brief.supply_material, brief.supply_fittings_k)
 
 
+def _rows(brief: Brief, layouts: list[tuple[int, float, float]]) -> list[tuple[float, list[float]]]:
+    """(travel tilt, nozzle centre heights) for each jet direction laid along the bar."""
+    out = []
+    for n, sp, tilt in layouts:
+        first = (brief.height_m - (n - 1) * sp) / 2
+        out.append((tilt, [first + k * sp for k in range(n)]))
+    return out
+
+
+def _layouts(r) -> list[tuple[int, float, float]]:
+    """Layouts of the jet directions that are not tilted along the pipe."""
+    ls = [(b.layout.nozzle_count, b.layout.spacing_m, b.bar.tilt_deg) for b in r.bars if not b.bar.cross_tilt_deg]
+    return ls or [(b.layout.nozzle_count, b.layout.spacing_m, b.bar.tilt_deg) for b in r.bars]
+
+
+def weakest_impacts(brief: Brief, nz: nozzles.Nozzle, p: float,
+                    layouts: list[tuple[int, float, float]]) -> tuple[float, float | None]:
+    """Impact at the weakest point of the face at its farthest distance, and of
+    the cavity bottom: every fan's own profile (cos⁴ toward its edge), fans of
+    one direction adding where they overlap, the part's top and bottom edges
+    reached by one fan only."""
+    rows = _rows(brief, layouts)
+    def at(surface_of):
+        best_rows = {}
+        for tilt, cs in rows:
+            best_rows.setdefault(round(surface_of(tilt), 4), []).append(cs)
+        return min(impact.weakest_impact_bar(nz, p, surf, rs, brief.height_m) for surf, rs in best_rows.items())
+    far = at(lambda t: brief.distance_max_m / math.cos(math.radians(t)))
+    cav = None
+    if brief.cavity is not None:
+        cav = at(lambda t: brief.distance_min_m / math.cos(math.radians(t)) + brief.cavity.depth_m)
+    return far, cav
+
+
+def fan_reach_m(brief: Brief, nz: nozzles.Nozzle, tilt: float | None) -> float:
+    """Path from a fan nozzle to the edge of its fan on the farthest surface it
+    must clean (the cavity bottom, reached with the cavity tilt)."""
+    far = brief.distance_max_m
+    if brief.cavity is not None:
+        far = max(far, brief.distance_min_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m)
+    return impact.edge_path_m(nz, far)
+
+
 def overspray(bars: list, height_m: float) -> float:
     """Share of the sprayed water that lands outside the part (flow-weighted).
 
@@ -372,13 +423,13 @@ def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
     q = sum(b.flow_lpm for b in station.evaluate(st).bars)
     st.pipe = supply_pipe(brief, q * (1 + brief.margin))
     r = station.evaluate(st)
-    far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
-    cav_imp = None
-    if brief.cavity is not None:
-        path = brief.distance_min_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
-        cav_imp = impact.peak_impact_bar(nz, p, path)
+    far, cav_imp = weakest_impacts(brief, nz, p, _layouts(r))
     dose = min(f.dose_l_per_m2 for f in r.faces)
     reasons = list(cavity_miss or [])
+    reach = fan_reach_m(brief, nz, tilt)
+    if brief.max_fan_distance_m and reach > brief.max_fan_distance_m + 1e-9:
+        reasons.append(f"fan edge {reach * 100:.0f} cm from the nozzle > useful reach "
+                       f"{brief.max_fan_distance_m * 100:.0f} cm (the sheet breaks up)")
     waste = overspray(r.bars, brief.height_m)
     if waste > brief.max_overspray + 1e-9:
         reasons.append(f"{waste:.0%} of the water misses the part (max {brief.max_overspray:.0%})")
@@ -497,8 +548,9 @@ def _design(brief: Brief) -> Design:
                 probe_cache[(ckey, osc)] = (
                     max(sum(b.layout.nozzle_count for b in probe.bars if b.bar.face == f) for f in _faces(brief)),
                     sum(b.layout.nozzle_count for b in probe.bars),
-                    overspray(probe.bars, brief.height_m))
-            per_face, total, waste = probe_cache[(ckey, osc)]
+                    overspray(probe.bars, brief.height_m),
+                    _layouts(probe))
+            per_face, total, waste, lays = probe_cache[(ckey, osc)]
             cav_path = None
             if brief.cavity is not None:
                 cav_path = brief.distance_min_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
@@ -512,9 +564,10 @@ def _design(brief: Brief) -> Design:
                     nz = _nozzle(fam, size)
                     q = nz.flow(p)
                     dose = per_face * q / area_rate
-                    far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
-                    cav = impact.peak_impact_bar(nz, p, cav_path) if cav_path else None
+                    far, cav = weakest_impacts(brief, nz, p, lays)
+                    reach = fan_reach_m(brief, nz, tilt)
                     ok = (waste <= brief.max_overspray + 1e-9
+                          and (not brief.max_fan_distance_m or reach <= brief.max_fan_distance_m + 1e-9)
                           and dose >= brief.target_dose * 0.999 and far >= brief.target_impact
                           and (brief.target_impact_max is None or far <= brief.target_impact_max)
                           and (cav is None or cav >= brief.target_impact))
@@ -624,7 +677,8 @@ def from_dict(cfg: dict) -> Brief:
         kw["bar_mode"] = str(rules["bar_mode"])
     if part.get("rinse_time_margin_pct") not in (None, ""):
         kw["rinse_time_margin_pct"] = float(part["rinse_time_margin_pct"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "impact_max_pct", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "impact_max_pct",
+                "max_fan_distance_m", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -781,10 +835,10 @@ def _render(d: Design) -> str:
         "|---|---|---|---|",
         f"| Water dose per face | {o.dose:.1f} L/m² | {b.manual.dose_l_per_m2:.1f} L/m² | ≥ {b.target_dose:.1f} |",
         f"| Peak impact, nearest surface | {r.bars[0].peak_impact_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | – |",
-        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | {imp_target} |",
+        f"| Impact at the fan edge, farthest surface | {o.impact_far_bar:.4f} bar | {b.manual.peak_impact_bar:.4f} bar | {imp_target} |",
     ]
     if o.impact_cavity_bar is not None:
-        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | {imp_target} |")
+        lines.append(f"| Impact at the fan edge, cavity bottom | {o.impact_cavity_bar:.4f} bar | – | {imp_target} |")
         lines.append(f"| Cavity bars tilt | {o.cavity_tilt_deg:g}° | – | reach every wall |")
     energy = min(f.energy_kj_per_m2 for f in r.faces)
     lines.append(f"| Jet energy per face | {energy:.1f} kJ/m² | {b.manual.energy_kj_per_m2:.1f} kJ/m² | "
@@ -864,11 +918,10 @@ def _size_table(d: Design) -> list[str]:
         dose = per / faces * q / area_rate
         code = nozzle_lines.code(o.family, size)
         mark = " **← chosen**" if size == o.size else ""
-        far = impact.peak_impact_bar(nz, o.pressure_bar, b.distance_max_m)
+        far, cav = weakest_impacts(b, nz, o.pressure_bar, _layouts(o.result))
         ok = dose >= b.target_dose * 0.999 and far >= b.target_impact
-        if b.cavity is not None:
-            path = b.distance_min_m / math.cos(math.radians(o.cavity_tilt_deg or 0.0)) + b.cavity.depth_m
-            ok = ok and impact.peak_impact_bar(nz, o.pressure_bar, path) >= b.target_impact
+        if cav is not None:
+            ok = ok and cav >= b.target_impact
         lines.append(f"| {size:g} | {code}{mark} | {q:.2f} | {q * per:.0f} L/min | {dose:.1f} L/m² | "
                      f"{far:.4f} bar | {'yes' if ok else 'no'} |")
     return lines + [""]

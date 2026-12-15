@@ -95,7 +95,7 @@ def evaluate(brief: designer.Brief, p: Point) -> Trial:
     return Trial(p, shaft_kw(b, o), o, d)
 
 
-def search(brief: designer.Brief, distance_range: tuple[float, float] = (0.10, 0.80),
+def search(brief: designer.Brief, distance_range: tuple[float, float] = (0.08, 0.35),
            zones: int = 4, starts: int = 4, steps: int = 16, max_pipes: int = 4, min_step_m: float = 0.005,
            seed: int = 1, progress=None) -> SearchResult:
     """Multi-start: random starts in each zone, then compass-search descent.
