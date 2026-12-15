@@ -82,3 +82,53 @@ def test_station_file_round_trip():
 def test_bad_brief_is_rejected():
     with pytest.raises(ValueError):
         _brief(distance_min_m=0.5, distance_max_m=0.2)
+
+
+def test_conventional_tips_only():
+    d = designer.design(_brief(nozzle_types="flat"))
+    assert d.best is not None
+    assert not d.best.family.startswith("turbo")
+    assert all(not o.family.startswith("turbo") for o in d.options)
+    assert "quick-connect tip" in designer.render(d)
+
+
+def test_conventional_alternative_is_listed_when_rotary_wins():
+    d = designer.design(designer.load(EXAMPLE))
+    conv = designer.best_conventional(d)
+    if d.best.family.startswith("turbo"):
+        assert conv is not None and conv.passes
+        assert "With conventional flat-fan tips" in designer.render(d)
+
+
+def test_least_water_uses_less_water_than_least_power():
+    w = designer.design(_brief(nozzle_types="flat", optimise="water"))
+    p = designer.design(_brief(nozzle_types="flat", optimise="power"))
+    assert w.best.result.point.flow_lpm <= p.best.result.point.flow_lpm + 1e-9
+    assert p.best.result.hydraulic_kw <= w.best.result.hydraulic_kw * 1.3 + 1e-9
+
+
+def test_tip_colours_in_names():
+    assert "green" in designer._family_name("25")
+    assert "black" in designer._family_name("65")
+
+
+def test_nozzle_menu_forces_type_size_and_bars():
+    d = designer.design(_brief(sides=1, nozzle_types="40", size=3.0, bar_mode="fixed"))
+    assert d.best.family == "40" and d.best.size == 3.0 and not d.best.oscillating
+    assert d.recommended is not None  # hydrokit's own pick is kept for comparison
+    text = designer.render(d)
+    assert "hydrokit's recommendation" in text and "Other sizes of this nozzle" in text
+
+
+def test_free_choice_has_no_separate_recommendation():
+    d = designer.design(_brief(sides=1))
+    assert d.recommended is None
+
+
+def test_menu_values_from_dict():
+    import tomllib
+
+    cfg = tomllib.load(open(EXAMPLE, "rb"))
+    cfg["rules"].update(nozzle_types="25", size="auto", bar_mode="oscillating")
+    b = designer.from_dict(cfg)
+    assert (b.nozzle_types, b.size, b.bar_mode) == ("25", None, "oscillating")
