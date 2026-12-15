@@ -11,8 +11,8 @@ pitch_m = 1.5
 max_temperature_c = 40       # plastic: no hot water
 
 [bars]
-distance_min_m = 0.15        # bar to the nearest surface of the part
-distance_max_m = 0.45        # bar to the farthest surface to rinse
+distance_min_m = 0.5         # bar to the nearest surface of the part
+distance_max_m = 0.8         # bar to the farthest surface to rinse
 sides = 2                    # bars on both sides of the conveyor
 max_bars = 4                 # total, both sides together (rigid, fixed pipes)
 
@@ -22,7 +22,7 @@ flow_lpm = 5.7
 seconds_per_part = 60
 area_m2 = 1.2
 spray_angle_deg = 25
-distance_m = 2.0             # lance tip 2 m from the part
+distance_m = 2.0             # farthest lance distance that still cleans (test it)
 
 [cavity]                     # deepest pocket to rinse (optional)
 width_m = 0.30
@@ -31,16 +31,17 @@ depth_m = 0.25
 [rules]                      # optional; these are the defaults
 dose_factor = 1.0            # dose ≥ manual dose × this
 min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a rule
-impact_factor = 0.0          # impact ≥ this × hand lance peak; 0 = not a rule
+impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
+min_nozzle_pressure_bar = 0  # lowest pressure that cleaned in a test
 overlap = 0.3                # at the nearest distance
 rotary = false               # true only if you can buy rotary (turbo) nozzles
 nozzle_types = "all"         # "flat" = any conventional tip; "15", "25", "40", "65" = one angle; "rotary"
-optimise = "water"           # or "power"
+optimise = "power"           # least energy; "water" = least flow
 size = "auto"                # or force a tip size, e.g. 3.0 (code 25030)
 bar_mode = "fixed"           # rigid pipes; "oscillating" or "auto" if you have moving bars
 
 [pump]
-max_pressure_bar = 25        # stay within multistage centrifugal pumps
+max_pressure_bar = 150       # pressure-washer class plunger pump allowed
 margin = 0.10
 efficiency = 0.6
 
