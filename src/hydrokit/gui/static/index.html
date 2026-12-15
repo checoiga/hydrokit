@@ -311,12 +311,15 @@ const MODULES = {
         { k: "bar_diameter_mm", l: "Bar inside diameter", t: "num", u: "mm", opt: true, h: "Empty = choose the size; give one to check it" },
       ]},
       { title: "Pump", fields: [
-        { k: "pump.kind", l: "Type", t: "select", o: [["plunger", "plunger (positive displacement)"], ["curve", "centrifugal (curve)"]], d: "plunger" },
-        { k: "pump.name", l: "Pump", t: "text", d: "pump" },
+        { k: "pump.kind", l: "What do you want?", t: "select", o: [["design", "calculate the pump I need"], ["plunger", "check a plunger pump I have"], ["curve", "check a centrifugal pump (curve)"]], d: "design" },
+        { k: "pump.nozzle_pressure_bar", l: "Pressure at the nozzles", t: "num", u: "bar", d: 20, min: 0.1, show: ["pump.kind", "design"], h: "Within the nozzle's range (rotary nozzles need a minimum to spin)" },
+        { k: "pump.margin", l: "Margin for the supplier", t: "pct", d: 0.1, show: ["pump.kind", "design"] },
+        { k: "pump.name", l: "Pump", t: "text", d: "pump", show: ["pump.kind", "plunger"] },
         { k: "pump.flow_lpm", l: "Flow", t: "num", u: "L/min", d: 40, show: ["pump.kind", "plunger"] },
         { k: "pump.max_pressure_bar", l: "Max. pressure", t: "num", u: "bar", d: 150, show: ["pump.kind", "plunger"] },
         { k: "pump.points_lpm_bar", l: "Curve", t: "points", h: "One point per line: flow L/min, pressure bar", d: [[0, 22], [40, 20], [80, 15], [120, 6]], show: ["pump.kind", "curve"] },
-        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.6 },
+        { k: "pump.name", l: "Pump", t: "text", d: "pump", show: ["pump.kind", "curve"] },
+        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.6, h: "For the motor estimate" },
       ]},
       { title: "Pipe from pump to bars", toggle: true, fields: [
         { k: "pipe.length_m", l: "Length", t: "num", u: "m", d: 8 },
