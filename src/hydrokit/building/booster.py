@@ -163,7 +163,10 @@ def design(
 
 def load(path: str | Path) -> tuple[str, Dwelling, Building, pumps.PumpCurve | None, float]:
     with open(path, "rb") as fh:
-        cfg = tomllib.load(fh)
+        return from_dict(tomllib.load(fh))
+
+
+def from_dict(cfg: dict) -> tuple[str, Dwelling, Building, pumps.PumpCurve | None, float]:
     home = Dwelling(**cfg.get("fixtures", {}), **cfg.get("continuous", {}))
     bldg = Building(**cfg["building"])
     curve = None
