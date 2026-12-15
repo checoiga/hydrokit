@@ -167,7 +167,7 @@ def test_diagram_is_an_svg_with_every_bar():
     d = designer.design(designer.load(EXAMPLE))
     svg = designer.diagram_svg(d)
     assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
-    assert svg.count('r="7"') == len(d.best.result.bars)  # one circle per bar in the top view
+    assert svg.count('r="8"') == len(designer.physical_pipes(d))  # one circle per pipe in the top view
     assert "PUMP" in svg
 
 
@@ -188,3 +188,15 @@ def test_veejet_and_meg_codes_follow_the_catalog():
     assert L.code("meg:15", 4) == "1/4 MEG 1504"
     # MEG 04 gives 2.0 gpm at 1000 psi in the catalog table
     assert L.nozzle("meg:15", 4).flow(68.95) / 3.78541 == pytest.approx(2.0, rel=0.02)
+
+
+def test_two_pipes_carry_all_nozzles_with_mixed_angles():
+    d = designer.design(designer.load(EXAMPLE))
+    pipes = designer.physical_pipes(d)
+    assert len(pipes) == 2
+    assert sum(len(p.nozzles) for p in pipes) == d.best.nozzle_count
+    for p in pipes:
+        assert len({a for a, _ in p.nozzles}) >= 2 or len({c for _, c in p.nozzles}) >= 2
+        assert p.pipe.flow_variation <= 0.05
+    assert designer.pipe_gaps(d, pipes) == []
+    assert "Pipes to build" in designer.render(d)
