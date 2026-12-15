@@ -4,6 +4,8 @@
     hydrokit water chlorine --flow 10 --hours 18 --demand 0.8 --residual 1.0
     hydrokit pump npsh --altitude 1600 --static -3 --loss 0.8 --temp 25 --npshr 4
     hydrokit well report examples/pumping/well_to_tank.toml
+    hydrokit house report examples/building/house_three_bathrooms.toml
+    hydrokit house demand --full 3 --half 1 --kitchens 1 --washers 1 --hose-bibbs 1
     hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
     hydrokit spray compare examples/spray/*.toml
@@ -16,6 +18,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+from hydrokit.building import booster
+from hydrokit.building.fixtures import Dwelling
 from hydrokit.hydraulics import pumps
 from hydrokit.pumping import irrigation, well
 from hydrokit.spray import impact, nozzles, station
@@ -75,6 +79,25 @@ def _well_lateral(args: argparse.Namespace) -> int:
     print(f"Smallest diameter meeting the 20 % rule: {d:g} mm")
     print(f"Flow {res.flow_lpm:.0f} L/min, friction {res.friction_m:.2f} m, inlet {res.inlet_pressure_bar:.2f} bar, "
           f"variation {res.pressure_variation:.0%}, velocity {res.velocity_m_s:.2f} m/s")
+    return 0
+
+
+# ---- buildings ----------------------------------------------------------------
+
+
+def _house_report(args: argparse.Namespace) -> int:
+    print(booster.render(*booster.load(args.file)))
+    return 0
+
+
+def _house_demand(args: argparse.Namespace) -> int:
+    home = Dwelling(
+        full_bathrooms=args.full, half_bathrooms=args.half, kitchen_sinks=args.kitchens,
+        dishwashers=args.dishwashers, clothes_washers=args.washers, laundry_sinks=args.laundry,
+        hose_bibbs_in_use=args.hose_bibbs, irrigation_lpm=args.irrigation,
+    )
+    print(f"{home.wsfu:.1f} wsfu → {home.intermittent_lpm:.0f} L/min intermittent"
+          f" + {home.continuous_lpm:.0f} L/min continuous = {home.peak_lpm:.0f} L/min peak")
     return 0
 
 
@@ -155,6 +178,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--diameters", type=float, nargs="+", default=[26.6, 35.1, 40.9, 52.5, 62.7],
                    help="internal diameters to try, mm")
     p.set_defaults(func=_well_lateral)
+
+    hs = top.add_parser("house", help="dwelling demand and constant-pressure booster").add_subparsers(
+        dest="cmd", required=True)
+    p = hs.add_parser("report", help="demand, set point, pump and drive from a TOML file")
+    p.add_argument("file")
+    p.set_defaults(func=_house_report)
+    p = hs.add_parser("demand", help="peak demand from fixture counts")
+    p.add_argument("--full", type=int, default=0, help="full bathrooms (WC + lavatory + shower)")
+    p.add_argument("--half", type=int, default=0, help="half bathrooms (WC + lavatory)")
+    p.add_argument("--kitchens", type=int, default=1)
+    p.add_argument("--dishwashers", type=int, default=0)
+    p.add_argument("--washers", type=int, default=0, help="clothes washers")
+    p.add_argument("--laundry", type=int, default=0, help="laundry sinks")
+    p.add_argument("--hose-bibbs", type=int, default=0, help="hose bibbs in use at the peak")
+    p.add_argument("--irrigation", type=float, default=0.0, help="irrigation at the peak, L/min")
+    p.set_defaults(func=_house_demand)
 
     spray = top.add_parser("spray", help="spray washing and rinsing").add_subparsers(dest="cmd", required=True)
     p = spray.add_parser("station", help="evaluate a wash/rinse station from a TOML file")
