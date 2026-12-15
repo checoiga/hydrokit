@@ -158,3 +158,11 @@ def test_narrow_fans_fail_pocket_with_two_bars_per_side():
     d = designer.design(designer.load(EXAMPLE))
     yellow = next(o for o in d.options if o.family == "15")
     assert any("pocket not fully reached" in r for r in yellow.reasons)
+
+
+def test_diagram_is_an_svg_with_every_bar():
+    d = designer.design(designer.load(EXAMPLE))
+    svg = designer.diagram_svg(d)
+    assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
+    assert svg.count('r="7"') == len(d.best.result.bars)  # one circle per bar in the top view
+    assert "PUMP" in svg
