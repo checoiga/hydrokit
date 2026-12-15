@@ -278,3 +278,21 @@ def test_impact_max_margin_caps_the_force():
     with pytest.raises(ValueError):
         cfg["rules"]["impact_max_pct"] = 10
         dz.from_dict(cfg)
+
+
+def test_conveyor_speed_suggested_from_hand_rinse_time():
+    import tomllib
+    from hydrokit.spray import designer as dz
+    cfg = tomllib.load(open("examples/rinse_design/pallet_both_sides_with_pocket.toml", "rb"))
+    b = dz.from_dict(cfg)
+    assert b.conveyor_speed_auto
+    # 1.2 m² / 1.0 m = 1.2 m long; 50 s × 1.25 = 62.5 s → 1.15 m/min
+    assert b.conveyor_speed_m_min == pytest.approx(1.2 * 60 / 62.5, abs=0.01)
+    assert b.line_rinse_time_s >= 62.4
+    cfg["part"]["rinse_time_margin_pct"] = 0
+    assert dz.from_dict(cfg).conveyor_speed_m_min == pytest.approx(1.44)
+    cfg["part"]["conveyor_speed_m_min"] = 1.5
+    fast = dz.from_dict(cfg)
+    assert not fast.conveyor_speed_auto
+    cfg["part"]["rinse_time_margin_pct"] = 25
+    assert "slow the conveyor down" in dz._speed_line(dz.from_dict(cfg))
