@@ -14,19 +14,19 @@ Design rules (all can be changed in the brief):
   narrowest, so the pattern still overlaps there (30 % by default). Farther
   surfaces get more overlap.
 * Peak impact at the FARTHEST distance (and at the worst point of a cavity)
-  must be at least min_impact_bar and impact_factor × the hand lance's peak.
-  Both are 0 by default: the lance's force lands on a thin stripe the
-  operator sweeps around, and after a degreaser soak the rinse needs water and
-  reach, not force. The lance value is always shown for reference.
+  must be at least min_impact_bar and impact_factor × the hand lance's peak
+  (1 by default: field tests showed low-pressure sprays do not remove thick
+  grease that the lance removes). Give the lance's real tip angle.
+* Nozzle pressure ≥ min_nozzle_pressure_bar, if a test showed a threshold.
   When a soak in degreaser does the cleaning, the rinse needs water and reach
   more than force.
 * Flat fans run from 3 bar up; rotary nozzles from 10 bar, below which they
   may not spin.
 * Jet energy (kJ/m²) is shown next to the manual value; it becomes a rule
   only if energy_factor is set.
-* Among the layouts that pass, the one with the least water wins (less to
-  recirculate, filter and treat), then the least power; set optimise =
-  "power" to reverse that. Alternatives for each nozzle type are listed.
+* Among the layouts that pass, the one with the least power wins (usually
+  medium pressure and more recirculated water), then the least water; set
+  optimise = "water" to reverse that (smaller tips at higher pressure). Alternatives for each nozzle type are listed.
 * With a cavity, bars are added tilted along travel and along the bar; the
   smallest tilt that reaches every wall and the bottom is used.
 """
@@ -52,7 +52,7 @@ FAN_ANGLES = [15, 25, 40, 65]
 TIP_COLOURS = {0: "red", 15: "yellow", 25: "green", 40: "white", 65: "black"}
 NOZZLE_TYPES = ("all", "flat", "rotary", "15", "25", "40", "65")
 BAR_MODES = ("auto", "fixed", "oscillating")
-PRESSURES_BAR = [4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 100]
+PRESSURES_BAR = [4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 85, 100, 120, 150]
 CAVITY_TILTS = [20, 25, 30, 35, 40, 45, 50]
 
 
@@ -69,9 +69,10 @@ class Brief:
     cavity: cav_mod.Cavity | None = None
     dose_factor: float = 1.0
     min_impact_bar: float = 0.0  # force needed at the farthest surface, if the soil needs it
-    impact_factor: float = 0.0  # impact ≥ this × the hand lance peak; 0 = not a rule
+    impact_factor: float = 1.0  # impact ≥ this × the hand lance peak (use the lance's real tip); 0 = not a rule
+    min_nozzle_pressure_bar: float = 0.0  # lowest pressure that cleaned in a test; 0 = no limit
     overlap: float = 0.3
-    max_pump_bar: float = 25.0  # 25 bar keeps it within multistage centrifugal pumps
+    max_pump_bar: float = 150.0  # 25 bar keeps it within multistage centrifugal pumps; ~150 = pressure-washer class
     nozzle_pressure_bar: float | None = None  # fix it, or let the designer choose
     fan_angles: list[int] = field(default_factory=lambda: list(FAN_ANGLES))
     min_size: float = 1.5  # smaller orifices clog with recirculated rinse water
@@ -81,7 +82,7 @@ class Brief:
     bar_mode: str = "fixed"  # "fixed" (rigid pipes), "oscillating" or "auto" (try both)
     max_bars: int = 4  # total number of bars, both sides together
     max_size: float = 10.0  # largest tip size considered
-    optimise: str = "water"  # "water": least flow (less to recirculate and treat); "power": least energy
+    optimise: str = "power"  # "power": least energy (medium pressure, more recirculated water); "water": least flow
     oscillation_stroke_m: float = 0.25  # also try oscillating bars with this stroke; 0 = fixed only
     energy_factor: float = 0.0  # jet energy ≥ manual × this; 0 = not a rule (soak + chemistry do the work)
     max_strokes_per_min: float = 30.0  # oscillating drive limit
@@ -336,8 +337,8 @@ def _nozzle(family: str, size: float) -> nozzles.Nozzle:
 def design(brief: Brief) -> Design:
     notes: list[str] = []
     pressures = [brief.nozzle_pressure_bar] if brief.nozzle_pressure_bar else [
-        p for p in PRESSURES_BAR if p <= brief.max_pump_bar
-    ]
+        p for p in PRESSURES_BAR if brief.min_nozzle_pressure_bar <= p <= brief.max_pump_bar
+    ] or [brief.max_pump_bar]
     sizes = [brief.size] if brief.size else [s for s in STOCK_SIZES if brief.min_size <= s <= brief.max_size]
     families = []
     if brief.nozzle_types in ("all", "flat"):
@@ -444,7 +445,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["max_bars"] = int(bars["max_bars"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -471,6 +472,10 @@ def load(path: str | Path) -> Brief:
 
 
 # ---- output ------------------------------------------------------------------
+
+
+def _lance_kw(b: Brief) -> float:
+    return station.power.hydraulic_power_kw(b.manual.flow_lpm, b.manual.pressure_bar)
 
 
 def _pipe_name(d_mm: float, schedule: str) -> str:
@@ -516,6 +521,9 @@ def render(d: Design) -> str:
         f"{r.point.pump_pressure_bar * (1 + m) * 10.2:.0f} m) – includes {m:.0%} margin; "
         f"{pumps.suggest_pump_type(r.point.pump_pressure_bar * (1 + m))}, motor ≈ "
         f"{station.power.select_motor_hp(r.shaft_kw * (1 + m) ** 2):g} HP",
+        f"- Power: {r.hydraulic_kw * (1 + m) ** 2:.1f} kW of water power ≈ "
+        f"{r.hydraulic_kw * (1 + m) ** 2 / _lance_kw(b):.1f} × the hand pressure washer "
+        f"({_lance_kw(b):.2f} kW): the line rinses the whole part at once, the lance one stripe at a time",
         f"- Supply pipe pump → bars: {_pipe_name(d.supply.diameter_mm, b.schedule)}, "
         f"{d.supply.velocity(r.point.flow_lpm):.1f} m/s, loss {r.point.pipe_loss_bar:.2f} bar "
         f"over {b.supply_length_m:g} m",
