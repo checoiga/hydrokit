@@ -17,7 +17,10 @@ Design rules (all can be changed in the brief):
   must be at least min_impact_bar and impact_factor × the hand lance's peak
   (1 by default: field tests showed low-pressure sprays do not remove thick
   grease that the lance removes). Give the lance's real tip angle.
-* Nozzle pressure ≥ min_nozzle_pressure_bar, if a test showed a threshold.
+* Nozzle pressure ≥ min_nozzle_pressure_bar (10 bar by default, about 45 m/s
+  of jet speed against ~25 m/s for irrigation sprays and ~150 m/s for a
+  pressure washer): the momentum model alone would accept big low-pressure
+  fans, but slow drops did not lift thick grease in field tests.
   When a soak in degreaser does the cleaning, the rinse needs water and reach
   more than force.
 * Flat fans run from 3 bar up; rotary nozzles from 10 bar, below which they
@@ -44,6 +47,7 @@ from ..hydraulics.pipes import Pipe
 from ..units import gpm_to_lpm
 from . import cavity as cav_mod
 from . import coverage, impact, nozzles, station
+from . import lines as nozzle_lines
 from .manifold import PIPE_ID_MM
 
 # Sizes commonly stocked for pressure-washer flat fans (US gal/min at 4000 psi).
@@ -51,9 +55,9 @@ STOCK_SIZES = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 
 FAN_ANGLES = [15, 25, 40, 65]
 # Usual colours of quick-connect pressure-washer tips.
 TIP_COLOURS = {0: "red", 15: "yellow", 25: "green", 40: "white", 65: "black"}
-NOZZLE_TYPES = ("all", "flat", "rotary", "15", "25", "40", "65")
+NOZZLE_TYPES = ("all", "flat", "rotary", "5", "15", "25", "40", "50", "65", "80", "110")
 BAR_MODES = ("auto", "fixed", "oscillating")
-PRESSURES_BAR = [4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 85, 100, 120, 150]
+PRESSURES_BAR = [2, 3, 4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 85, 100, 120, 150]
 CAVITY_TILTS = [20, 25, 30, 35, 40, 45, 50]
 
 
@@ -71,7 +75,7 @@ class Brief:
     dose_factor: float = 1.0
     min_impact_bar: float = 0.0  # force needed at the farthest surface, if the soil needs it
     impact_factor: float = 1.0  # impact ≥ this × the hand lance peak (use the lance's real tip); 0 = not a rule
-    min_nozzle_pressure_bar: float = 0.0  # lowest pressure that cleaned in a test; 0 = no limit
+    min_nozzle_pressure_bar: float = 10.0  # jet speed matters for thick grease: low-pressure sprays failed in tests
     overlap: float = 0.3
     max_pump_bar: float = 150.0  # 25 bar keeps it within multistage centrifugal pumps; ~150 = pressure-washer class
     nozzle_pressure_bar: float | None = None  # fix it, or let the designer choose
@@ -82,7 +86,8 @@ class Brief:
     size: float | None = None  # force one tip size (US gal/min at 4000 psi); None = choose
     bar_mode: str = "fixed"  # "fixed" (rigid pipes), "oscillating" or "auto" (try both)
     max_bars: int = 4  # total number of bars, both sides together
-    max_size: float = 10.0  # largest tip size considered
+    max_size: float | None = None  # largest size considered (pressure-washer units); None = whole line
+    nozzle_line: str = "all"  # "all", "qc" (quick-connect tips), "vj" (VeeJet), "meg" (WashJet MEG)
     optimise: str = "power"  # "power": least energy (medium pressure, more recirculated water); "water": least flow
     oscillation_stroke_m: float = 0.25  # also try oscillating bars with this stroke; 0 = fixed only
     energy_factor: float = 0.0  # jet energy ≥ manual × this; 0 = not a rule (soak + chemistry do the work)
@@ -106,6 +111,8 @@ class Brief:
             raise ValueError("sides must be 1 or 2")
         if self.optimise not in ("water", "power"):
             raise ValueError("optimise must be 'water' or 'power'")
+        if self.nozzle_line != "all" and self.nozzle_line not in nozzle_lines.LINES:
+            raise ValueError(f"nozzle_line must be 'all' or one of {sorted(nozzle_lines.LINES)}")
         if self.nozzle_types not in NOZZLE_TYPES:
             raise ValueError(f"nozzle_types must be one of {NOZZLE_TYPES}")
         if self.max_bars < self.sides:
@@ -118,7 +125,7 @@ class Brief:
     @property
     def restricted(self) -> bool:
         """True if the user narrowed the choice (nozzle type, size or bar mode)."""
-        return self.nozzle_types != "all" or self.size is not None
+        return self.nozzle_types != "all" or self.size is not None or self.nozzle_line != "all"
         if self.dose_factor <= 0:
             raise ValueError("dose_factor must be positive")
 
@@ -148,16 +155,12 @@ class Option:
 
     @property
     def code(self) -> str:
-        if self.family.startswith("turbo"):
-            return f"turbo {round(self.size * 10):03d}"
-        return f"{int(self.family):02d}{round(self.size * 10):03d}"
+        return nozzle_lines.code(self.family, self.size)
 
     @property
     def spec(self) -> str:
         """Nozzle as written in a station file."""
-        if self.family.startswith("turbo"):
-            return f"turbo:{round(self.size * 10):03d}:{self.family.split(':')[1]}"
-        return f"hp:{self.code}"
+        return nozzle_lines.spec(self.family, self.size)
 
     @property
     def label(self) -> str:
@@ -253,7 +256,7 @@ def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
     """Smallest tilt that reaches every cavity surface, at both distances."""
     if brief.cavity is None:
         return None, []
-    nz = nozzles.pressure_washer(f"{fan:02d}030") if fan else nozzles.rotary("030", 20.0)
+    nz = nozzle_lines.nozzle(nozzle_lines.family("vj", fan), 3.0) if fan else nozzles.rotary("030", 20.0)
     limit = brief.cavity.max_tilt_full_wall_deg + 5.0
     for t in CAVITY_TILTS:
         if t > limit:
@@ -330,9 +333,30 @@ def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
 
 
 def _nozzle(family: str, size: float) -> nozzles.Nozzle:
-    if family.startswith("turbo"):
-        return nozzles.rotary(f"{round(size * 10):03d}", float(family.split(":")[1]))
-    return nozzles.pressure_washer(f"{int(family):02d}{round(size * 10):03d}")
+    return nozzle_lines.nozzle(family, size)
+
+
+def _sizes(brief: Brief, fam: str) -> list[float]:
+    if brief.size:
+        return [brief.size]
+    return [s for s in nozzle_lines.sizes(fam)
+            if s >= brief.min_size and (brief.max_size is None or s <= brief.max_size)]
+
+
+def _families(brief: Brief) -> list[str]:
+    lines_ = list(nozzle_lines.LINES) if brief.nozzle_line == "all" else [brief.nozzle_line]
+    out = []
+    if brief.nozzle_types != "rotary":
+        for key in lines_:
+            for ang in nozzle_lines.LINES[key].angles:
+                if brief.nozzle_types.isdigit() and ang != int(brief.nozzle_types):
+                    continue
+                if key == "qc" and not brief.nozzle_types.isdigit() and ang not in brief.fan_angles:
+                    continue
+                out.append(nozzle_lines.family(key, ang))
+    if brief.nozzle_types == "rotary" or (brief.nozzle_types == "all" and brief.rotary):
+        out.append("turbo:20")
+    return out
 
 
 def design(brief: Brief) -> Design:
@@ -340,33 +364,39 @@ def design(brief: Brief) -> Design:
     pressures = [brief.nozzle_pressure_bar] if brief.nozzle_pressure_bar else [
         p for p in PRESSURES_BAR if brief.min_nozzle_pressure_bar <= p <= brief.max_pump_bar
     ] or [brief.max_pump_bar]
-    sizes = [brief.size] if brief.size else [s for s in STOCK_SIZES if brief.min_size <= s <= brief.max_size]
-    families = []
-    if brief.nozzle_types in ("all", "flat"):
-        families += [str(a) for a in brief.fan_angles]
-    elif brief.nozzle_types.isdigit():
-        families.append(brief.nozzle_types)
-    if brief.nozzle_types == "rotary" or (brief.nozzle_types == "all" and brief.rotary):
-        families.append("turbo:20")
+    families = _families(brief)
+    tilt_cache: dict[int, tuple[float | None, list[str]]] = {}
+    probe_cache: dict[tuple[int, bool], tuple[int, int]] = {}
     area_rate = brief.conveyor_speed_m_min * brief.height_m  # m²/min per face
     options: list[Option] = []
     for fam in families:
-        spread = 20 if fam.startswith("turbo") else int(fam)
-        tilt, cav_miss = _cavity_tilt(brief, 0 if fam.startswith("turbo") else spread)
+        line, spread = nozzle_lines.split(fam)
+        sizes = _sizes(brief, fam)
+        if not sizes:
+            continue
+        ckey = 0 if line == "turbo" else spread
+        if ckey not in tilt_cache:
+            tilt_cache[ckey] = _cavity_tilt(brief, ckey)
+        tilt, cav_miss = tilt_cache[ckey]
         modes = {"fixed": [False], "oscillating": [True]}.get(
             brief.bar_mode, [False] + ([True] if brief.oscillation_stroke_m > 0 else []))
         for osc in modes:
-            probe = station.evaluate(_station(brief, _nozzle(fam, 3.0), 10.0, tilt,
-                                              brief.distance_min_m, None, False, osc))
-            per_face = max(sum(b.layout.nozzle_count for b in probe.bars if b.bar.face == f)
-                           for f in _faces(brief))
-            total = sum(b.layout.nozzle_count for b in probe.bars)
+            if (ckey, osc) not in probe_cache:
+                probe = station.evaluate(_station(brief, _nozzle(fam, sizes[0]), 10.0, tilt,
+                                                  brief.distance_min_m, None, False, osc))
+                probe_cache[(ckey, osc)] = (
+                    max(sum(b.layout.nozzle_count for b in probe.bars if b.bar.face == f) for f in _faces(brief)),
+                    sum(b.layout.nozzle_count for b in probe.bars))
+            per_face, total = probe_cache[(ckey, osc)]
             cav_path = None
             if brief.cavity is not None:
                 cav_path = brief.distance_max_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
-            p_min = 10.0 if fam.startswith("turbo") else 3.0
+            p_min, p_max = nozzle_lines.pressure_range(fam)
+            fam_pressures = [x for x in pressures if p_min <= x <= p_max]
+            if not fam_pressures:
+                continue
             screened = []
-            for p in [x for x in pressures if x >= p_min] or pressures:
+            for p in fam_pressures:
                 for size in sizes:
                     nz = _nozzle(fam, size)
                     q = nz.flow(p)
@@ -388,7 +418,7 @@ def design(brief: Brief) -> Design:
                     break
             if chosen is None:
                 # Nothing passes: show how close this family gets (hardest hit that still meets the dose).
-                top = max(x for x in pressures)
+                top = max(fam_pressures)
                 nz_q = {size: _nozzle(fam, size).flow(top) for size in sizes}
                 size = next((sz for sz in sizes if per_face * nz_q[sz] / area_rate >= brief.target_dose * 0.999),
                             sizes[-1])
@@ -401,16 +431,13 @@ def design(brief: Brief) -> Design:
                      "move the bars closer, allow a higher pump pressure or lower the impact target.")
     rec = None
     if brief.restricted:
-        free = replace(brief, nozzle_types="all", size=None)
+        free = replace(brief, nozzle_types="all", size=None, nozzle_line="all")
         rec = design(free).best
     return Design(brief, best, options, best.result.station.pipe if best else None, notes, rec)
 
 
 def _family_name(fam: str) -> str:
-    if fam.startswith("turbo"):
-        return f"rotary {fam.split(':')[1]}° nozzles"
-    colour = TIP_COLOURS.get(int(fam))
-    return f"{fam}° flat fans" + (f" ({colour} tip)" if colour else "")
+    return nozzle_lines.name(fam)
 
 
 # ---- input -------------------------------------------------------------------
@@ -438,6 +465,8 @@ def from_dict(cfg: dict) -> Brief:
         kw["rotary"] = bool(rules["rotary"])
     if rules.get("optimise"):
         kw["optimise"] = str(rules["optimise"])
+    if rules.get("nozzle_line"):
+        kw["nozzle_line"] = str(rules["nozzle_line"])
     if rules.get("nozzle_types"):
         kw["nozzle_types"] = str(rules["nozzle_types"])
     if rules.get("size") not in (None, "", "auto", 0):
@@ -589,10 +618,7 @@ def render(d: Design) -> str:
 
 
 def _nozzle_words(o: Option) -> str:
-    if o.family.startswith("turbo"):
-        return f"rotary {o.family.split(':')[1]}° nozzle"
-    colour = TIP_COLOURS.get(int(o.family))
-    return f"{o.family}° flat fan" + (f", {colour} quick-connect tip" if colour else "")
+    return nozzle_lines.words(o.family)
 
 
 def _option_line(o: Option, margin: float) -> str:
@@ -634,12 +660,12 @@ def _size_table(d: Design) -> list[str]:
              "(rules.size): everything is recalculated.", "",
              "| Size | Code | L/min per nozzle | Total flow | Dose per face | Impact, farthest | Meets every rule |",
              "|---|---|---|---|---|---|---|"]
-    for size in [x for x in STOCK_SIZES if b.min_size <= x <= b.max_size]:
+    for size in [x for x in nozzle_lines.sizes(o.family)
+                 if x >= b.min_size and (b.max_size is None or x <= b.max_size)]:
         nz = _nozzle(o.family, size)
         q = nz.flow(o.pressure_bar)
         dose = per / faces * q / area_rate
-        code = (f"turbo {round(size * 10):03d}" if o.family.startswith("turbo")
-                else f"{int(o.family):02d}{round(size * 10):03d}")
+        code = nozzle_lines.code(o.family, size)
         mark = " **← chosen**" if size == o.size else ""
         far = impact.peak_impact_bar(nz, o.pressure_bar, b.distance_max_m)
         ok = dose >= b.target_dose * 0.999 and far >= b.target_impact

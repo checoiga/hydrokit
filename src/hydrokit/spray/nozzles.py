@@ -212,6 +212,8 @@ def parse(spec: str) -> Nozzle:
     "iso:04:80"        ISO size with a spray angle
     "orifice:1.2:40"   orifice diameter in mm and spray angle
     "measured:3.1:5:65"  flow L/min, pressure bar, spray angle
+    "vj:25:6"          VeeJet 25°, size 6 (= capacity 06, 0.6 gpm at 40 psi)
+    "meg:15:4"         WashJet MEG 15°, size 4 (= capacity 04)
     """
     kind, _, rest = spec.partition(":")
     parts = rest.split(":") if rest else []
@@ -225,6 +227,10 @@ def parse(spec: str) -> Nozzle:
         return iso_agricultural(parts[0], angle)
     if kind == "orifice" and len(parts) == 2:
         return from_orifice(float(parts[0]), float(parts[1]))
+    if kind in ("vj", "meg") and len(parts) == 2:
+        from . import lines  # VeeJet / WashJet MEG: angle and size (gpm at 4000 psi = 10 × gpm at 40 psi)
+
+        return lines.nozzle(f"{kind}:{int(parts[0])}", float(parts[1]))
     if kind == "measured" and len(parts) == 3:
         return from_measurement(float(parts[0]), float(parts[1]), float(parts[2]))
     raise ValueError(f"Cannot parse nozzle spec {spec!r}")
