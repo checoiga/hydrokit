@@ -13,12 +13,14 @@ not work:
   chlorine dosing and the contact tank?
 - What pump does a well need to lift water to a tank or to feed sprinklers:
   total dynamic head, column and line pipes, laterals, motor and energy?
+- What constant-pressure pump and drive does a house need for its bathrooms,
+  kitchen, laundry and garden?
 - Where does this pump operate with this pipe? Two pumps in series or in
   parallel? At another speed? Will it cavitate at this altitude?
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.4). Every model is tested against hand
+> Status: active development (v0.5). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -41,6 +43,7 @@ No runtime dependencies: only the Python 3.11+ standard library.
 | `hydrokit.hydraulics` | pipe and fitting losses (Darcy-Weisbach), pump curves, operating point against pipes and emitters, pumps in series/parallel, affinity laws, NPSH and altitude, power and motor size, heating |
 | `hydrokit.treatment` | water analysis (ion balance, hardness, alkalinity, TDS), LSI/RSI and silica, softeners, reverse osmosis projection, media and carbon filters, chlorination, NOM-127-SSA1-2021 limits, treatment-train proposal |
 | `hydrokit.pumping` | wells: drawdown from specific capacity, total dynamic head, column and line pipes (Hazen-Williams or Darcy), submergence and motor cooling checks, pump candidates against the system curve, motor service factor, energy per m³; sprinkler laterals with Christiansen's factor and the 20 % pressure rule |
+| `hydrokit.building` | dwellings: fixture units (bathroom groups, half baths, kitchen, laundry), Hunter's peak demand, continuous flows (hose bibbs, irrigation), set point, pipe size, pump head and motor, VFD speed at peak and at one fixture, pressure-tank precharge, cistern volume |
 | `hydrokit.spray` | application: spray nozzles, impact versus distance, rotary nozzles, cavity coverage, conveyor wash/rinse stations |
 
 ## Water treatment
@@ -114,6 +117,29 @@ Recommended: submersible 7.5 HP — 345 L/min at 71.2 m, 6.98 kW from the line.
 For irrigation the sprinklers set the flow: the pressure the field needs grows
 with the square of the flow, so a stronger pump delivers more water at higher
 sprinkler pressure rather than the same flow at more head.
+
+## Constant-pressure systems for homes (VFD boosters)
+
+```bash
+hydrokit house demand --full 3 --half 1 --kitchens 1 --washers 1 --hose-bibbs 1
+hydrokit house report examples/building/house_three_bathrooms.toml
+```
+
+Peak demand follows Hunter's method: each fixture gets water supply fixture
+units (IPC Appendix E, Table E103.3(2), private occupancy: bathroom group 3.6,
+water closet 2.2, lavatory 0.7, kitchen sink, dishwasher, clothes washer and
+laundry sink 1.4 each), the total converts to a probable peak flow with Table
+E103.3(3), and continuous demands such as hose bibbs (5 gpm each) and
+irrigation are added on top. Then:
+
+```
+19.3 wsfu → 73 L/min + 1 hose bibb 19 L/min = 92 L/min
+Set point = 1.4 bar at the shower + 6.5 m + friction + equipment = 2.67 bar
+Duty 92 L/min at 27.7 m → 1.5 HP; drive at 86 % speed at peak, 70 % for one fixture
+```
+
+Local codes may use their own fixture tables (for example "unidades mueble"
+in Mexican municipal regulations); custom weights can be passed in.
 
 ## Hydraulics
 
@@ -244,7 +270,8 @@ need a minimum pressure to spin.
 ## Roadmap
 
 - [x] Well pumping: TDH, drawdown, pump candidates, irrigation laterals
-- [ ] Hydropneumatic (pressure tank) systems and booster sets
+- [x] Constant-pressure VFD systems for homes from fixture counts
+- [ ] Hydropneumatic (pressure tank, on/off) systems and multi-pump booster sets
 - [ ] Solar pumping: PV array sizing for a pump and a daily volume
 - [ ] Pipe networks with loops (Hardy-Cross / Newton) and water hammer
 - [ ] pH adjustment, fluoride and arsenic removal, UV dose
