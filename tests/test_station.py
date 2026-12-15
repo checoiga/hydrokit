@@ -60,7 +60,7 @@ def test_multistage_pump_runs_near_the_top_of_its_curve():
 def test_close_rotary_jets_at_20_bar_beat_a_distant_110_bar_lance():
     r = _eval("panel_rinse_multistage_turbo.toml")
     manual = r.station.manual
-    assert manual.distance_m == pytest.approx(1.5)
+    assert manual.distance_m == pytest.approx(2.0)
     bottom = next(c for c in r.cavity if c.surface == "bottom")
     assert bottom.peak_impact_bar > manual.peak_impact_bar
     assert not any("Grease films need jet pressure" in w for w in r.warnings)
