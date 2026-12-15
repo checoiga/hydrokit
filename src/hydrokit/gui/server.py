@@ -162,8 +162,13 @@ def calc_rinse(cfg: dict) -> dict:
     ]
     if o.cavity_tilt_deg is not None:
         cards.append(_card("Pocket bars tilt", f"{o.cavity_tilt_deg:g}°"))
+    rec = d.recommended
+    if rec is not None and (rec.code, rec.oscillating) != (o.code, o.oscillating):
+        cards.append(_card("hydrokit recommends",
+                           f"{rec.code} × {rec.nozzle_count} · {rec.result.point.flow_lpm * (1 + m):.0f} L/min @ "
+                           f"{rec.result.point.pump_pressure_bar * (1 + m):.1f} bar", "warn"))
     conv = designer.best_conventional(d)
-    if conv is not None and conv is not o:
+    if not d.brief.restricted and conv is not None and conv is not o:
         cards.append(_card("With conventional tips",
                            f"{conv.code} × {conv.nozzle_count} · {conv.result.point.flow_lpm * (1 + m):.0f} L/min @ "
                            f"{conv.result.point.pump_pressure_bar * (1 + m):.1f} bar"))
