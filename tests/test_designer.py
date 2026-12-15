@@ -259,3 +259,22 @@ def test_impact_safety_margin_raises_the_force_target():
     assert d.best.impact_far_bar >= safe.target_impact * 0.999
     assert d.best.result.point.flow_lpm >= dz.design(base).best.result.point.flow_lpm
     assert "15 % safety margin" in dz.render(d)
+
+
+def test_impact_max_margin_caps_the_force():
+    import tomllib
+    from hydrokit.spray import designer as dz
+    cfg = tomllib.load(open("examples/rinse_design/pallet_both_sides_with_pocket.toml", "rb"))
+    cfg["rules"]["impact_safety_pct"] = 15
+    free = dz.design(dz.from_dict(cfg))
+    cfg["rules"]["impact_max_pct"] = 40
+    capped_brief = dz.from_dict(cfg)
+    capped = dz.design(capped_brief)
+    lance = capped_brief.manual.peak_impact_bar
+    got = capped.best.impact_far_bar / lance - 1
+    if not capped.notes or "No tip size lands" not in capped.notes[0]:
+        assert 0.15 - 1e-6 <= got <= 0.40 + 1e-6
+    assert free.best.impact_far_bar / lance - 1 > 0.40 or got <= 0.40 + 1e-6
+    with pytest.raises(ValueError):
+        cfg["rules"]["impact_max_pct"] = 10
+        dz.from_dict(cfg)
