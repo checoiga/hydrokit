@@ -1,0 +1,255 @@
+"""Local web interface for hydrokit.
+
+    hydrokit gui            # opens http://localhost:8765 in the browser
+
+Standard library only: an HTTP server on the local machine serves one page
+(static/index.html) and a small JSON API. Nothing leaves the computer.
+
+API
+---
+GET  /                          the page
+GET  /api/examples              {module: [example names]}
+GET  /api/example/<module>/<n>  the example's configuration as JSON
+POST /api/<module>              configuration JSON → {summary, warnings, report}
+                                or 400 {error}
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import tomllib
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+
+from hydrokit.building import booster
+from hydrokit.pumping import well
+from hydrokit.spray import station
+from hydrokit.treatment import report as water_report
+from hydrokit.wastewater import machining
+
+EXAMPLES_DIR = Path(__file__).resolve().parents[3] / "examples"
+EXAMPLE_FOLDERS = {
+    "house": "building",
+    "well": "pumping",
+    "water": "water",
+    "wastewater": "wastewater",
+    "spray": "spray",
+}
+
+
+# ---- calculations: configuration dict → result dict ------------------------------
+
+
+def _card(label: str, value: str, status: str = "") -> dict:
+    return {"label": label, "value": value, "status": status}
+
+
+def calc_house(cfg: dict) -> dict:
+    name, home, bldg, curve, eff = booster.from_dict(cfg)
+    d = booster.design(home, bldg, curve, eff)
+    cards = [
+        _card("Design flow", f"{d.peak_lpm:.0f} L/min"),
+        _card("Set point", f"{d.set_point_bar:.2f} bar"),
+        _card("Pump head", f"{d.pump_head_m:.1f} m"),
+        _card("Motor", f"≥ {d.motor_hp:g} HP"),
+        _card("Pipe", d.pipe_size),
+    ]
+    if curve is not None:
+        if d.pump_speed_at_peak is None:
+            cards.append(_card("Speed at peak", "pump too small", "bad"))
+        else:
+            ok = "ok" if d.pump_speed_at_peak <= 0.95 else "warn"
+            cards.append(_card("Speed at peak", f"{d.pump_speed_at_peak:.0%}", ok))
+    return {"summary": cards, "warnings": d.warnings, "report": booster.render(name, home, bldg, curve, eff)}
+
+
+def calc_well(cfg: dict) -> dict:
+    s = well.from_dict(cfg)
+    q = s.design_flow_lpm
+    best = well.recommend(s) if s.pump_candidates else None
+    cards = [
+        _card("Design flow", f"{q:.0f} L/min ({q / 60:.2f} L/s)"),
+        _card("Total dynamic head", f"{s.tdh_m(q):.1f} m"),
+        _card("Pumping level", f"{s.well.pumping_level_m(q):.1f} m"),
+    ]
+    if s.pump_candidates:
+        cards.append(
+            _card("Recommended pump", best.name, "ok") if best else _card("Recommended pump", "none fits", "bad")
+        )
+    warnings = []
+    for curve, eff, hp in s.pump_candidates:
+        c = well.check_pump(s, curve, eff, hp)
+        warnings += [f"{c.name}: {w}" for w in c.warnings]
+    return {"summary": cards, "warnings": warnings, "report": well.render(s)}
+
+
+def calc_water(cfg: dict) -> dict:
+    w, d = water_report.from_dict(cfg)
+    steps = water_report.propose(w, d)
+    warnings = w.quality_warnings()
+    for s in steps:
+        warnings += [x for x in s.details if "exceeds" in x or "dechlorinate" in x or "Regenerates" in x]
+    cards = [
+        _card("TDS", f"{w.tds:.0f} mg/L"),
+        _card("Hardness", f"{w.total_hardness:.0f} mg/L CaCO3"),
+        _card("Treatment steps", str(len(steps))),
+        _card("Purpose", "drinking water" if d.purpose == "potable" else "purified water"),
+    ]
+    return {"summary": cards, "warnings": warnings, "report": water_report.render(w, d)}
+
+
+def calc_wastewater(cfg: dict) -> dict:
+    name, inf, d = machining.from_dict(cfg)
+    r = machining.design(inf, d)
+    ok = all(c[3] for c in r.compliance)
+    cards = [
+        _card("Discharge", "complies" if ok else "exceeds a limit", "ok" if ok else "bad"),
+        _card("Fats and oils out", f"{r.effluent_fog_mg_l:.0f} mg/L", "ok" if r.effluent_fog_mg_l <= 50 else "bad"),
+        _card("Cistern", f"≥ {r.equalisation_m3:.1f} m³"),
+        _card("Sludge tank", f"≥ {r.sludge_tank_l:,.0f} L"),
+        _card("Waste-oil tank", f"≥ {r.oil_tank_l:,.0f} L"),
+    ]
+    return {"summary": cards, "warnings": r.warnings, "report": machining.render(name, inf, d)}
+
+
+def calc_spray(cfg: dict) -> dict:
+    r = station.evaluate(station.from_dict(cfg))
+    bottom = next((c for c in r.cavity if c.surface == "bottom"), None)
+    cards = [
+        _card("Nozzle pressure", f"{r.point.nozzle_pressure_bar:.0f} bar"),
+        _card("Flow", f"{r.point.flow_lpm:.0f} L/min"),
+        _card("Motor", f"≥ {r.motor_hp:g} HP"),
+        _card("Peak impact on face", f"{max(b.peak_impact_bar for b in r.bars):.3f} bar"),
+    ]
+    if bottom:
+        cards.append(_card("Peak at pocket bottom", f"{bottom.peak_impact_bar:.3f} bar"))
+    if r.station.manual:
+        cards.append(_card("Manual lance peak", f"{r.station.manual.peak_impact_bar:.4f} bar"))
+    return {"summary": cards, "warnings": r.warnings, "report": station.report(r)}
+
+
+CALCULATORS = {
+    "house": calc_house,
+    "well": calc_well,
+    "water": calc_water,
+    "wastewater": calc_wastewater,
+    "spray": calc_spray,
+}
+
+
+def calculate(module: str, cfg: dict) -> tuple[int, dict]:
+    """(HTTP status, body). Input mistakes come back as 400 with a readable message."""
+    if module not in CALCULATORS:
+        return HTTPStatus.NOT_FOUND, {"error": f"Unknown module {module!r}"}
+    try:
+        return HTTPStatus.OK, CALCULATORS[module](cfg)
+    except KeyError as exc:
+        return HTTPStatus.BAD_REQUEST, {"error": f"Missing value: {exc.args[0]}"}
+    except TypeError as exc:
+        missing = re.findall(r"'(\w+)'", str(exc)) if "missing" in str(exc) else []
+        unexpected = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
+        if missing:
+            return HTTPStatus.BAD_REQUEST, {"error": "Missing values: " + ", ".join(missing)}
+        if unexpected:
+            return HTTPStatus.BAD_REQUEST, {"error": f"Unknown input: {unexpected.group(1)}"}
+        return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+    except (ValueError, ZeroDivisionError) as exc:
+        return HTTPStatus.BAD_REQUEST, {"error": str(exc) or exc.__class__.__name__}
+
+
+def list_examples() -> dict[str, list[str]]:
+    out = {}
+    for module, folder in EXAMPLE_FOLDERS.items():
+        d = EXAMPLES_DIR / folder
+        out[module] = sorted(p.stem for p in d.glob("*.toml")) if d.is_dir() else []
+    return out
+
+
+def load_example(module: str, name: str) -> dict | None:
+    folder = EXAMPLE_FOLDERS.get(module)
+    if folder is None or not name.replace("_", "").isalnum():
+        return None
+    path = EXAMPLES_DIR / folder / f"{name}.toml"
+    if not path.is_file():
+        return None
+    with open(path, "rb") as fh:
+        return tomllib.load(fh)
+
+
+# ---- HTTP ---------------------------------------------------------------------------
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "hydrokit"
+
+    def log_message(self, fmt: str, *args) -> None:  # keep the terminal quiet
+        pass
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status: int, data: dict) -> None:
+        self._send(status, json.dumps(data).encode("utf-8"), "application/json; charset=utf-8")
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            page = resources.files("hydrokit.gui").joinpath("static/index.html").read_bytes()
+            self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
+        elif path == "/api/examples":
+            self._json(HTTPStatus.OK, list_examples())
+        elif path.startswith("/api/example/"):
+            parts = path.split("/")
+            cfg = load_example(parts[3], parts[4]) if len(parts) == 5 else None
+            if cfg is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "No such example"})
+            else:
+                self._json(HTTPStatus.OK, cfg)
+        else:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+        if not path.startswith("/api/"):
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 1_000_000:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Input too large"})
+            return
+        try:
+            cfg = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
+            return
+        status, body = calculate(path[len("/api/"):], cfg)
+        self._json(status, body)
+
+
+def make_server(port: int = 8765) -> ThreadingHTTPServer:
+    # Bind to localhost only: the tool is for the person at this computer.
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def run(port: int = 8765, open_browser: bool = True) -> None:
+    httpd = make_server(port)
+    url = f"http://localhost:{httpd.server_address[1]}"
+    print(f"hydrokit is running at {url}  (Ctrl+C to stop)")
+    if open_browser:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        httpd.server_close()
