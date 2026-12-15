@@ -15,12 +15,14 @@ not work:
   total dynamic head, column and line pipes, laterals, motor and energy?
 - What constant-pressure pump and drive does a house need for its bathrooms,
   kitchen, laundry and garden?
+- How do I treat oily, sometimes acidic, machining wastewater so it can go to
+  the sewer, and how much sludge and waste oil must be stored for collection?
 - Where does this pump operate with this pipe? Two pumps in series or in
   parallel? At another speed? Will it cavitate at this altitude?
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.5). Every model is tested against hand
+> Status: active development (v0.6). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -44,6 +46,7 @@ No runtime dependencies: only the Python 3.11+ standard library.
 | `hydrokit.treatment` | water analysis (ion balance, hardness, alkalinity, TDS), LSI/RSI and silica, softeners, reverse osmosis projection, media and carbon filters, chlorination, NOM-127-SSA1-2021 limits, treatment-train proposal |
 | `hydrokit.pumping` | wells: drawdown from specific capacity, total dynamic head, column and line pipes (Hazen-Williams or Darcy), submergence and motor cooling checks, pump candidates against the system curve, motor service factor, energy per m³; sprinkler laterals with Christiansen's factor and the 20 % pressure rule |
 | `hydrokit.building` | dwellings: fixture units (bathroom groups, half baths, kitchen, laundry), Hunter's peak demand, continuous flows (hose bibbs, irrigation), set point, pipe size, pump head and motor, VFD speed at peak and at one fixture, pressure-tank precharge, cistern volume |
+| `hydrokit.wastewater` | machining effluents: equalisation cistern, oil separator (Stokes), neutralisation, coagulation + DAF, polishing, NOM-002-SEMARNAT-1996 check, waste-oil and sludge volumes and storage tanks |
 | `hydrokit.spray` | application: spray nozzles, impact versus distance, rotary nozzles, cavity coverage, conveyor wash/rinse stations |
 
 ## Water treatment
@@ -140,6 +143,34 @@ Duty 92 L/min at 27.7 m → 1.5 HP; drive at 86 % speed at peak, 70 % for one fi
 
 Local codes may use their own fixture tables (for example "unidades mueble"
 in Mexican municipal regulations); custom weights can be passed in.
+
+## Machining wastewater to the sewer
+
+```bash
+hydrokit wastewater report examples/wastewater/machining_shop.toml --strict
+```
+
+From the wastewater cistern to the sludge tanks:
+
+1. **Equalisation cistern** so the plant runs at a steady rate:
+   V = Q·(1 − h_inflow / h_treatment) plus a margin.
+2. **Oil separator** sized by Stokes' law for the design droplet
+   (60 µm coalescing plates, 150 µm gravity/API): area = F·Q / v.
+3. **Neutralisation** of acid wastes from the titrated acidity
+   (1 meq takes 40 mg NaOH).
+4. **Coagulation + dissolved air flotation** for emulsified cutting fluids;
+   chemical sludge from the hydroxide stoichiometry (FeCl3 → 0.66 kg Fe(OH)3/kg).
+5. **Polishing** (organoclay, second DAF or ultrafiltration) when the oil
+   left after flotation would exceed the limit — the report says how much
+   removal is missing.
+6. **Discharge** checked against NOM-002-SEMARNAT-1996 (fats and oils
+   50 mg/L monthly average, pH 5.5–10, 40 °C, metals; TSS and BOD from the
+   local discharge conditions).
+7. **Residues**: waste oil and sludge (float or dewatered) per day, and the
+   tanks needed between collections by the authorised contractor.
+
+Doses and removal efficiencies are inputs from jar tests and equipment data;
+the defaults are typical values.
 
 ## Hydraulics
 
@@ -275,7 +306,8 @@ need a minimum pressure to spin.
 - [ ] Solar pumping: PV array sizing for a pump and a daily volume
 - [ ] Pipe networks with loops (Hardy-Cross / Newton) and water hammer
 - [ ] pH adjustment, fluoride and arsenic removal, UV dose
-- [ ] Oil–water separation for wash-water recirculation
+- [x] Machining wastewater: oil separation, neutralisation, DAF, sludge storage
+- [ ] Metal precipitation (hydroxide solubility versus pH) and wash-water recirculation
 - [ ] Spray: exposure time per point, air drag in the impact model
 - [ ] Spanish report output and PDF datasheets
 
