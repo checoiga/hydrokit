@@ -28,6 +28,7 @@ from pathlib import Path
 
 from hydrokit.building import booster
 from hydrokit.pumping import well
+from hydrokit import __version__
 from hydrokit.catalogs import altamira_tx
 from hydrokit.spray import designer, station
 from hydrokit.treatment import report as water_report
@@ -260,6 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             page = resources.files("hydrokit.gui").joinpath("static/index.html").read_bytes()
+            page = page.replace(b"__VERSION__", __version__.encode())
             self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif path == "/api/examples":
             self._json(HTTPStatus.OK, list_examples())
