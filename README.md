@@ -367,6 +367,42 @@ By default the nozzle pressure is at least 10 bar (`min_nozzle_pressure_bar`):
 the impact model alone would accept large low-pressure fans, but slow drops did
 not lift thick grease in field tests.
 
+### Conveyor speed from the hand rinse
+
+Leave `conveyor_speed_m_min` empty or `"auto"` and hydrokit suggests it: each
+part must stay under the spray at least the hand rinse time that works plus
+`rinse_time_margin_pct` (25 % by default), so speed = part length ÷ (hand
+seconds × 1.25). The part length along travel is `part.length_m`, or the
+hand-rinsed area divided by the height. If you give a speed, the report says
+whether it is too fast.
+
+### Smallest pump search: where to put the pipes
+
+The designer tries every nozzle line, angle, tip size and pressure for one pipe
+position. `hydrokit spray optimize brief.toml` (GUI: *Search for the smallest
+pump*) also moves the pipes and changes how many there are, and keeps the
+layout with the least pump shaft power that meets every rule:
+
+- the distance range (default 10–80 cm to the nearest face) is cut into zones;
+- each zone gets random starts (Monte Carlo), then a compass search walks
+  downhill: one step each way on distance, pipes and jet directions, move to
+  the best, halve the step when nothing improves (stops below 0.5 cm). It is
+  gradient descent without derivatives: the power jumps in steps because tip
+  sizes and nozzle counts are discrete, so its gradient is zero or does not
+  exist;
+- the best of all zones is the answer, with the best of each zone in a table.
+
+It finds good local minima, not a proof of the global one: change `--seed`
+or add zones to check that the result holds. About 60 layouts, 2–4 minutes.
+
+```toml
+[search]            # optional, read by `spray optimize` and the GUI
+distance_from_m = 0.10
+distance_to_m = 0.80
+zones = 4
+seed = 1
+```
+
 ### Pump catalog: real models for the duty point
 
 `hydrokit.catalogs.altamira_tx` holds the 167 models of the Altamira Serie TX
