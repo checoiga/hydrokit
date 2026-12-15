@@ -310,6 +310,29 @@ take to the supplier**, with the other options it considered. The chosen layout
 is also written as a station file so it can be fine-tuned bar by bar. In the
 browser, use the **Rinse designer** tab.
 
+### Nozzle lines
+
+The designer compares three flat-spray lines (module `hydrokit.spray.lines`):
+
+| Line | Angles | Pressure | Ordering code |
+|---|---|---|---|
+| Quick-connect pressure-washer tips | 15° yellow, 25° green, 40° white, 65° black | 3–345 bar | `25030` |
+| Spraying Systems VeeJet H-VV / H-U | 15°–110° | 1.4–35 bar | `1/4 H-VV 2506`, `1/4 H-U 6525` |
+| Spraying Systems WashJet MEG | 5°–65° | 20–275 bar | `1/4 MEG 1504` |
+
+All sizes share one unit: the pressure-washer size (gpm at 4000 psi), which is
+10 × the gpm at 40 psi that Spraying Systems uses as capacity size, so tip
+25030, VeeJet 2503 and MEG 2503 pass the same flow. Flow follows Q ∝ √P.
+Angles, sizes and pressure ranges come from Spraying Systems Catalog 75; not
+every angle is made in every size, so check before ordering. Choose a line,
+an angle or a size in the Nozzles menus and everything is recalculated, with
+hydrokit's own recommendation shown next to your choice. Station files accept
+`vj:65:25` and `meg:15:4`.
+
+By default the nozzle pressure is at least 10 bar (`min_nozzle_pressure_bar`):
+the impact model alone would accept large low-pressure fans, but slow drops did
+not lift thick grease in field tests.
+
 ### Pump catalog: real models for the duty point
 
 `hydrokit.catalogs.altamira_tx` holds the 167 models of the Altamira Serie TX
