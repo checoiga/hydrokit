@@ -57,7 +57,7 @@ def test_no_cavity_gives_two_bars_per_side():
 
 
 def test_oscillation_rule_blocks_fast_strokes():
-    d = designer.design(_brief(rotary=False, fan_angles=[15], max_strokes_per_min=5))
+    d = designer.design(_brief(rotary=False, fan_angles=[15], max_strokes_per_min=5, bar_mode="auto"))
     osc = [o for o in d.options if o.oscillating]
     assert osc and not osc[0].passes
     assert any("strokes/min" in r for r in osc[0].reasons)
@@ -130,8 +130,9 @@ def test_menu_values_from_dict():
 
     cfg = tomllib.load(open(EXAMPLE, "rb"))
     cfg["rules"].update(nozzle_types="25", size="auto", bar_mode="oscillating")
+    cfg["bars"]["max_bars"] = 2
     b = designer.from_dict(cfg)
-    assert (b.nozzle_types, b.size, b.bar_mode) == ("25", None, "oscillating")
+    assert (b.nozzle_types, b.size, b.bar_mode, b.max_bars) == ("25", None, "oscillating", 2)
 
 
 def test_rotary_off_by_default():
@@ -139,3 +140,21 @@ def test_rotary_off_by_default():
     assert all(not o.family.startswith("turbo") for o in d.options)
     d = designer.design(_brief(sides=1, rotary=True))
     assert any(o.family.startswith("turbo") for o in d.options)
+
+
+def test_fixed_bars_and_bar_limit_by_default():
+    d = designer.design(designer.load(EXAMPLE))
+    assert len(d.best.result.bars) <= 4
+    assert not any(b.bar.oscillating for b in d.best.result.bars)
+
+
+def test_bar_limit_is_respected():
+    for n in (2, 4, 6):
+        d = designer.design(_brief(sides=2, max_bars=n, cavity=designer.cav_mod.Cavity(0.3, 0.25)))
+        assert all(len(o.result.bars) <= n for o in d.options)
+
+
+def test_narrow_fans_fail_pocket_with_two_bars_per_side():
+    d = designer.design(designer.load(EXAMPLE))
+    yellow = next(o for o in d.options if o.family == "15")
+    assert any("pocket not fully reached" in r for r in yellow.reasons)
