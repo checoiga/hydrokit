@@ -22,7 +22,7 @@ not work:
 - How do I rinse greasy parts on a conveyor as well as a person with a
   pressure washer does?
 
-> Status: active development (v0.8). Every model is tested against hand
+> Status: active development (v0.9). Every model is tested against hand
 > calculations, but always confirm a design with the equipment makers' data
 > and with a test.
 
@@ -243,6 +243,30 @@ What it shows:
   curve at ~20 bar with a third of the motor, hits even the pocket bottom
   harder than the distant lance hits the face. A high-pressure plunger pump is
   not needed for this part.
+
+### Size the pump: flow and pressure to ask for
+
+When the pump is not chosen yet, set the pressure you want at the nozzles and
+hydrokit returns the duty point to take to suppliers: total flow of all nozzles,
+pressure at the pump outlet (nozzle pressure + drop along the bars + pipe
+losses + static), a margin (10 % by default), motor size and the kind of pump
+that fits that pressure.
+
+```toml
+[pump]
+kind = "design"
+nozzle_pressure_bar = 20
+margin = 0.10
+efficiency = 0.6        # only for the motor estimate
+```
+
+```bash
+hydrokit spray station examples/spray/panel_rinse_design_pump.toml
+```
+
+Once you have a candidate, switch `kind` to `"curve"` (centrifugal, with its
+curve points) or `"plunger"` and run it again to check the real operating point.
+In the browser, this is the default in the Spray tab ("calculate the pump I need").
 
 ### Spray bars: length and pipe diameter
 
