@@ -17,4 +17,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: pytest -q
-      - run: spraywash station examples/panel_rinse_plunger_turbo_oscillating.toml --strict
+      - run: hydrokit spray station examples/spray/panel_rinse_plunger_turbo_oscillating.toml --strict
+      - run: hydrokit water report examples/water/hypothetical_well_potable.toml
