@@ -728,3 +728,136 @@ def station_toml(d: Design) -> str:
     if b.cavity:
         out += ["", "[cavity]", f"width_m = {b.cavity.width_m:g}", f"depth_m = {b.cavity.depth_m:g}"]
     return "\n".join(out) + "\n"
+
+
+# ---- diagram -----------------------------------------------------------------
+
+
+def diagram_svg(d: Design) -> str:
+    """A simple sketch of the chosen layout: top view of the conveyor with the
+    bars and their angles, and one bar seen from the conveyor."""
+    o, b = d.best, d.brief
+    if o is None:
+        return ""
+    from html import escape
+
+    r, m = o.result, b.margin
+    W, H = 940, 430
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="100%" '
+           'font-family="system-ui, sans-serif" font-size="12" role="img" '
+           'aria-label="Sketch of the rinse station">',
+           '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
+           'orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>',
+           f'<rect x="0" y="0" width="{W}" height="{H}" fill="#fff"/>']
+
+    def t(x, y, s, size=12, anchor="middle", weight="normal", fill="#222"):
+        out.append(f'<text x="{x:.0f}" y="{y:.0f}" font-size="{size}" text-anchor="{anchor}" '
+                   f'font-weight="{weight}" fill="{fill}">{escape(s)}</text>')
+
+    # --- top view -------------------------------------------------------------
+    t(300, 22, "Top view", 14, weight="bold")
+    cx, cy = 330, 215
+    s = 150.0  # px per metre
+    stand = b.distance_min_m * s
+    thick = max(0.15, b.distance_max_m - b.distance_min_m) * s
+    plen = 1.2 * s
+    out.append(f'<rect x="60" y="{cy - thick / 2 - 12:.0f}" width="560" height="{thick + 24:.0f}" '
+               'fill="#eef1f5" stroke="#c9ced6"/>')
+    out.append(f'<line x1="70" y1="{cy:.0f}" x2="150" y2="{cy:.0f}" stroke="#555" stroke-width="2" '
+               'marker-end="url(#ar)"/>')
+    t(110, cy - 8, f"travel {b.conveyor_speed_m_min:g} m/min", 12)
+    out.append(f'<rect x="{cx - plen / 2:.0f}" y="{cy - thick / 2:.0f}" width="{plen:.0f}" height="{thick:.0f}" '
+               'fill="#d9b38c" stroke="#8a6a45"/>')
+    t(cx, cy + thick / 2 - 6, "part / pallet", 12)
+    if b.cavity:
+        cw, cdp = b.cavity.width_m * s, min(b.cavity.depth_m * s, thick / 2)
+        out.append(f'<rect x="{cx - cw / 2:.0f}" y="{cy - thick / 2:.0f}" width="{cw:.0f}" height="{cdp:.0f}" '
+                   'fill="#f6eadc" stroke="#8a6a45" stroke-dasharray="3 2"/>')
+
+    sides = _faces(b)
+    plan = _bar_plan(b, o.cavity_tilt_deg)
+    n = len(plan)
+    gap = min(110.0, 440.0 / max(n, 1))
+    fan_len = max(stand, 30.0)
+    bar_xy = []
+    for k, face in enumerate(sides):
+        sign = -1 if k == 0 else 1  # side A above, side B below
+        face_y = cy + sign * thick / 2
+        bar_y = face_y + sign * stand
+        for i, (label, tilt, cross) in enumerate(plan):
+            bx = cx + (i - (n - 1) / 2) * gap
+            ang = math.radians(tilt)
+            # fan footprint at the face, aimed toward the part
+            dx = math.tan(ang) * stand
+            half = math.tan(math.radians(o.result.bars[0].bar.nozzle.spray_angle_deg) / 2) * 0.35 * fan_len
+            fx = bx + dx
+            out.append(f'<polygon points="{bx:.0f},{bar_y:.0f} {fx - half * 0.25:.0f},{face_y:.0f} '
+                       f'{fx + half * 0.25:.0f},{face_y:.0f}" fill="#4a90d9" fill-opacity="0.35" stroke="#2f6db0"/>')
+            out.append(f'<circle cx="{bx:.0f}" cy="{bar_y:.0f}" r="7" fill="#2f6db0"/>')
+            words = (f"{tilt:+g}° travel" if tilt else "straight") + (f", {cross:+g}° along bar" if cross else "")
+            t(bx + 11, bar_y + sign * 14 + 4, words, 11, "start")
+            bar_xy.append((bx, bar_y))
+        t(60, face_y + sign * (stand + 4), f"side {'AB'[k]}" if len(sides) == 2 else "bars", 12, "start",
+          "bold")
+    # distance dimension on the first side
+    fy = cy - thick / 2 if len(sides) else cy
+    x0 = cx + plen / 2 + 40
+    out.append(f'<line x1="{x0:.0f}" y1="{fy:.0f}" x2="{x0:.0f}" y2="{fy - stand:.0f}" stroke="#888" '
+               'stroke-dasharray="4 3"/>')
+    t(x0 + 6, fy - stand / 2, f"{b.distance_min_m * 100:g} cm", 12, "start")
+
+    # pump and supply pipe
+    px, py = 60, 380
+    out.append(f'<rect x="{px}" y="{py - 22}" width="120" height="44" rx="6" fill="#fff4d6" stroke="#b58900"/>')
+    t(px + 60, py - 4, "PUMP", 13, weight="bold")
+    t(px + 60, py + 12, f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", 11)
+    trunk_y = py
+    out.append(f'<line x1="{px + 120}" y1="{trunk_y}" x2="600" y2="{trunk_y}" stroke="#666" stroke-width="3"/>')
+    t(400, trunk_y + 16, f"supply {_pipe_name(d.supply.diameter_mm, b.schedule)}", 11)
+    riser = 600
+    top_bars = [(bx, by) for bx, by in bar_xy if by < cy]
+    if top_bars:
+        hy = top_bars[0][1] - 22
+        out.append(f'<polyline points="{riser},{trunk_y} {riser},{hy:.0f} {min(x for x, _ in top_bars):.0f},{hy:.0f}" '
+                   'fill="none" stroke="#999" stroke-width="1.5"/>')
+        for bx, by in top_bars:
+            out.append(f'<line x1="{bx:.0f}" y1="{hy:.0f}" x2="{bx:.0f}" y2="{by - 7:.0f}" stroke="#999" '
+                       'stroke-width="1.5"/>')
+    for bx, by in bar_xy:
+        if by > cy:
+            out.append(f'<line x1="{bx:.0f}" y1="{trunk_y}" x2="{bx:.0f}" y2="{by + 7:.0f}" stroke="#999" '
+                       'stroke-width="1.5"/>')
+
+    # --- one bar seen from the conveyor ----------------------------------------
+    ox = 660
+    t(790, 22, "One bar, seen from the conveyor", 14, weight="bold")
+    br = r.bars[0]
+    hs = 280.0 / max(b.height_m, br.bar_length_m)
+    top, bottom = 60.0, 60.0 + b.height_m * hs
+    part_x = ox + 150
+    out.append(f'<rect x="{part_x}" y="{top:.0f}" width="70" height="{bottom - top:.0f}" fill="#d9b38c" '
+               'stroke="#8a6a45"/>')
+    t(part_x + 35, bottom + 16, "part", 12)
+    bar_top = top + (b.height_m - br.bar_length_m) / 2 * hs
+    out.append(f'<line x1="{ox + 40}" y1="{bar_top:.0f}" x2="{ox + 40}" y2="{bar_top + br.bar_length_m * hs:.0f}" '
+               'stroke="#2f6db0" stroke-width="7" stroke-linecap="round"/>')
+    nn = br.layout.nozzle_count
+    first = top + (b.height_m - (nn - 1) * br.layout.spacing_m) / 2 * hs
+    half = math.tan(math.radians(br.bar.nozzle.spray_angle_deg) / 2) * (part_x - ox - 40)
+    for i in range(nn):
+        y = first + i * br.layout.spacing_m * hs
+        out.append(f'<polygon points="{ox + 44},{y:.0f} {part_x},{y - half:.0f} {part_x},{y + half:.0f}" '
+                   'fill="#4a90d9" fill-opacity="0.25" stroke="#2f6db0" stroke-width="0.8"/>')
+        out.append(f'<circle cx="{ox + 44}" cy="{y:.0f}" r="4" fill="#1d4f86"/>')
+    # dimensions
+    out.append(f'<line x1="{part_x + 85}" y1="{top:.0f}" x2="{part_x + 85}" y2="{bottom:.0f}" stroke="#888"/>')
+    t(part_x + 90, (top + bottom) / 2, f"{b.height_m:g} m", 12, "start")
+    t(ox + 20, bar_top - 8, f"bar {br.bar_length_m * 100:.0f} cm", 11, "start")
+    info = [f"{nn} × {o.code} ({_nozzle_words(o).split(',')[0]})",
+            f"every {br.layout.spacing_m * 100:.1f} cm, {o.pressure_bar:g} bar",
+            f"bar pipe {_pipe_name(br.pipe.diameter_mm, br.bar.schedule) if br.pipe else ''}",
+            f"{len(r.bars)} bars like this, {'oscillating' if o.oscillating else 'fixed'}"]
+    for i, line in enumerate(info):
+        t(ox - 20, 378 + i * 15, line, 12, "start")
+    out.append("</svg>")
+    return "\n".join(out)
