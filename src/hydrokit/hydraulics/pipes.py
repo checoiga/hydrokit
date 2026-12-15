@@ -1,4 +1,9 @@
-"""Pressure losses in pipes, hoses and fittings (Darcy-Weisbach)."""
+"""Pressure losses in pipes, hoses and fittings.
+
+Darcy-Weisbach (any fluid, any regime) is the default. Hazen-Williams is also
+provided because well and irrigation catalogues in the Americas use it; it is
+valid for water at ordinary temperatures in turbulent flow.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,7 @@ import math
 from dataclasses import dataclass, field
 
 from hydrokit import water
-from hydrokit.units import PA_PER_BAR, WATER_DENSITY, lpm_to_m3s
+from hydrokit.units import G, PA_PER_BAR, WATER_DENSITY, lpm_to_m3s
 
 
 def water_viscosity(temperature_c: float) -> float:
@@ -26,10 +31,31 @@ def friction_factor(reynolds: float, relative_roughness: float) -> float:
 # Absolute roughness in mm for common materials.
 ROUGHNESS_MM = {
     "pvc": 0.0015,
+    "hdpe": 0.007,
     "stainless": 0.015,
+    "steel": 0.045,
     "galvanized": 0.15,
     "rubber_hose": 0.01,
 }
+
+# Hazen-Williams C for new pipe (older pipe is lower).
+HAZEN_WILLIAMS_C = {
+    "pvc": 150,
+    "hdpe": 150,
+    "stainless": 140,
+    "steel": 120,
+    "galvanized": 120,
+    "rubber_hose": 140,
+}
+
+
+def hazen_williams_loss_m(flow_lpm: float, diameter_mm: float, length_m: float, c: float) -> float:
+    """Head loss in metres: h = 10.67 · L · Q^1.852 / (C^1.852 · D^4.87), SI units."""
+    if flow_lpm <= 0:
+        return 0.0
+    q = lpm_to_m3s(flow_lpm)
+    d = diameter_mm / 1000.0
+    return 10.67 * length_m * q**1.852 / (c**1.852 * d**4.87)
 
 
 @dataclass
@@ -46,10 +72,23 @@ class Pipe:
         area = math.pi * (self.diameter_mm / 1000.0) ** 2 / 4.0
         return lpm_to_m3s(flow_lpm) / area
 
+    method: str = "darcy"  # or "hazen-williams"
+    hw_c: float | None = None  # Hazen-Williams C; default from the material
+
+    def loss_m(self, flow_lpm: float) -> float:
+        """Head loss in metres of water at a given flow."""
+        return self.loss_bar(flow_lpm) * PA_PER_BAR / (WATER_DENSITY * G)
+
     def loss_bar(self, flow_lpm: float) -> float:
         """Pressure loss in bar at a given flow."""
         if flow_lpm <= 0:
             return 0.0
+        if self.method == "hazen-williams":
+            c = self.hw_c or HAZEN_WILLIAMS_C.get(self.material, 130)
+            v = self.velocity(flow_lpm)
+            minor_m = self.fittings_k * v**2 / (2 * G)
+            h = hazen_williams_loss_m(flow_lpm, self.diameter_mm, self.length_m, c) + minor_m
+            return h * WATER_DENSITY * G / PA_PER_BAR
         d = self.diameter_mm / 1000.0
         v = self.velocity(flow_lpm)
         re = WATER_DENSITY * v * d / water_viscosity(self.temperature_c)
