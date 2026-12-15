@@ -1,0 +1,43 @@
+# Illustrative brief (made-up data): rinse a hypothetical plastic part on a
+# conveyor after a degreaser soak. The designer picks the nozzles, the number
+# per bar, the bar angles, the pipe sizes and the pump duty.
+
+name = "Rinse design for a hypothetical pallet of plastic parts"
+
+[part]
+height_m = 1.0               # height to rinse
+conveyor_speed_m_min = 1.5
+pitch_m = 1.5
+max_temperature_c = 40       # plastic: no hot water
+
+[bars]
+distance_min_m = 0.15        # bar to the nearest surface of the part
+distance_max_m = 0.45        # bar to the farthest surface to rinse
+sides = 2                    # bars on both sides of the conveyor
+
+[manual_reference]           # how it is done by hand today (hypothetical)
+pressure_bar = 110           # 1600 psi washer
+flow_lpm = 5.7
+seconds_per_part = 60
+area_m2 = 1.2
+spray_angle_deg = 25
+distance_m = 2.0             # lance tip 2 m from the part
+
+[cavity]                     # deepest pocket to rinse (optional)
+width_m = 0.30
+depth_m = 0.25
+
+[rules]                      # optional; these are the defaults
+dose_factor = 1.0            # dose ≥ manual dose × this
+min_impact_bar = 0.0         # extra force target; the hand lance value is always the floor
+overlap = 0.3                # at the nearest distance
+
+[pump]
+max_pressure_bar = 25        # stay within multistage centrifugal pumps
+margin = 0.10
+efficiency = 0.6
+
+[supply_pipe]
+length_m = 8
+material = "stainless"
+fittings_k = 6
