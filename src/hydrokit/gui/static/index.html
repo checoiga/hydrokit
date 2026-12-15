@@ -303,7 +303,8 @@ const MODULES = {
         { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.5, min: 0.01, h: "Sets the nozzle spacing" },
         { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.8, min: 0.01, h: "Checked for impact" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "1" },
-        { k: "bars.max_bars", l: "Maximum number of bars", t: "int", d: 4, min: 1, h: "Total, both sides together" },
+        { k: "bars.max_bars", l: "Jet directions", t: "int", d: 4, min: 1, h: "Groups of nozzles with their own angle, both sides together" },
+        { k: "bars.pipes_per_side", l: "Rigid pipes per side", t: "int", d: 2, min: 0, h: "Pipes that carry those nozzles (mixed angles on one pipe); 0 = one pipe per direction" },
       ]},
       { title: "Nozzles", fields: [
         { k: "rules.rotary", l: "I can get rotary nozzles", t: "bool", d: false, h: "Off: only conventional quick-connect tips are recommended" },
