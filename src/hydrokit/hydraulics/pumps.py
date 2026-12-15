@@ -72,6 +72,32 @@ class PositiveDisplacementPump:
     max_pressure_bar: float
 
 
+@dataclass
+class DutyRequest:
+    """No pump chosen yet: the design states the pressure wanted at the
+    nozzles, and the calculation returns the duty point (flow and pressure)
+    to ask suppliers for."""
+
+    nozzle_pressure_bar: float
+    margin: float = 0.10  # extra flow and pressure asked of the supplier
+    name: str = "pump to select"
+
+    def __post_init__(self) -> None:
+        if self.nozzle_pressure_bar <= 0:
+            raise ValueError("Nozzle pressure must be positive")
+        if not 0 <= self.margin < 1:
+            raise ValueError("Margin must be between 0 and 1")
+
+
+def suggest_pump_type(pressure_bar: float) -> str:
+    """Rule of thumb for the pump family at a discharge pressure."""
+    if pressure_bar > 25:
+        return "positive-displacement plunger pump (triplex)"
+    if pressure_bar > 8:
+        return "multistage centrifugal pump (vertical or horizontal)"
+    return "centrifugal pump (single-stage or small multistage)"
+
+
 def nozzle_system_pressure(nozzles: Sequence[Emitter], flow_lpm: float) -> float:
     """Manifold pressure needed to push flow_lpm through nozzles in parallel."""
     k_total = sum(n.k for n in nozzles)
