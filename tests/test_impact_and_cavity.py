@@ -29,9 +29,11 @@ def test_exit_area_matches_flow_over_velocity():
 
 def test_flat_fan_impact_falls_with_distance_squared():
     n = nozzles.pressure_washer("25030")
-    near = impact.peak_impact_bar(n, 100, 0.2)
-    far = impact.peak_impact_bar(n, 100, 0.4)
-    assert near / far == pytest.approx(4.0, rel=1e-6)
+    near = impact.peak_impact_bar(n, 100, 0.2, attenuation_m=0)
+    far = impact.peak_impact_bar(n, 100, 0.4, attenuation_m=0)
+    assert near / far == pytest.approx(4.0, rel=1e-6)  # geometry alone
+    # with the loss in air the far jet is weaker still
+    assert impact.peak_impact_bar(n, 100, 0.2) / impact.peak_impact_bar(n, 100, 0.4) > 4.0
 
 
 def test_rotary_peak_beats_fan_at_same_flow_and_pressure():
@@ -125,3 +127,30 @@ def test_invalid_inputs():
         cavity.analyse(CUP, [])
     with pytest.raises(ValueError):
         cavity.analyse(CUP, [cavity.Spray(85, 20, 0.2)])
+
+
+def test_air_loss_and_calibration():
+    n = nozzles.pressure_washer("25030")
+    geo = impact.peak_impact_bar(n, 100, 1.0, attenuation_m=0)
+    assert impact.peak_impact_bar(n, 100, 1.0, attenuation_m=2.0) == pytest.approx(geo * math.exp(-0.5))
+    # two tests that agree at lambda = 4 m are calibrated back to 4 m
+    lance = nozzles.from_measurement(14, 110, 0)
+    fan = nozzles.pressure_washer("65080")
+    target = impact.peak_impact_bar(lance, 110, 2.5, attenuation_m=4.0)
+    lo, hi = 0.05, 2.5
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if impact.peak_impact_bar(fan, 10, mid, attenuation_m=4.0) > target:
+            lo = mid
+        else:
+            hi = mid
+    lam = impact.calibrate_attenuation((lance, 110, 2.5), (fan, 10, lo))
+    assert lam == pytest.approx(4.0, rel=1e-3)
+
+
+def test_zero_degree_tip_opens_and_is_a_solid_stream():
+    lance = nozzles.from_measurement(14, 110, 0)
+    assert lance.pattern == "solid_stream"
+    a1 = impact.struck_area_m2(lance, 110, 1.0)
+    a2 = impact.struck_area_m2(lance, 110, 2.0)
+    assert a2 > 3 * a1  # the cone opens: area grows ~ with distance squared

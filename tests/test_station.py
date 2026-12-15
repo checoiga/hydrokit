@@ -69,7 +69,11 @@ def test_close_rotary_jets_at_20_bar_beat_a_distant_110_bar_lance():
 def test_lance_distance_matters_more_than_its_pressure():
     near = station.ManualReference(110, 5.7, 60, 1.2, distance_m=0.15)
     far = station.ManualReference(110, 5.7, 60, 1.2, distance_m=0.60)
-    assert near.peak_impact_bar / far.peak_impact_bar == pytest.approx(16, rel=1e-6)
+    from hydrokit.spray import impact
+
+    with impact.attenuation(0):  # geometry alone: 4× the distance, 16× less
+        assert near.peak_impact_bar / far.peak_impact_bar == pytest.approx(16, rel=1e-6)
+    assert near.peak_impact_bar / far.peak_impact_bar > 16  # plus the loss in air
 
 
 def test_dose_equals_flow_over_swept_area():

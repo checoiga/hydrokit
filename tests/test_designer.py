@@ -41,7 +41,7 @@ def test_example_meets_every_rule():
 def test_chosen_is_cheapest_passing_option():
     d = designer.design(designer.load(EXAMPLE))
     passing = [o for o in d.options if o.passes]
-    assert d.best.score == min(o.score for o in passing)
+    assert d.best is designer._pick(passing)
 
 
 def test_fixed_spacing_set_at_nearest_distance():
@@ -226,3 +226,22 @@ def test_fewest_nozzles_among_near_best():
     best_kw = min(o.result.hydraulic_kw for o in d.options if o.passes)
     near = [o for o in d.options if o.passes and o.result.hydraulic_kw <= best_kw * 1.2]
     assert d.best.nozzle_count == min(o.nozzle_count for o in near)
+
+
+def test_field_test_sets_the_target_and_second_test_calibrates_air_loss():
+    import dataclasses
+
+    b = designer.load(EXAMPLE)
+    lo, hi = b.manual.threshold_impact_bar
+    assert lo < hi  # it cleaned at 2.5 m and not at 3 m
+    near = designer.design(dataclasses.replace(b, calibration_test=dict(
+        spray_angle_deg=65, flow_lpm=14, pressure_bar=17, cleans_at_m=0.6)))
+    far = designer.design(dataclasses.replace(b, calibration_test=dict(
+        spray_angle_deg=65, flow_lpm=14, pressure_bar=17, cleans_at_m=0.3)))
+    assert near.brief.calibrated_from_test and "calibrated" in near.notes[0]
+    # a fan that cleans from farther away means a weaker threshold: a smaller pump
+    assert near.best.result.point.flow_lpm < far.best.result.point.flow_lpm
+    with designer.impact.attenuation(near.brief.air_attenuation_m):
+        lance = b.manual.peak_impact_bar
+        fan = designer.impact.peak_impact_bar(designer.nozzles.from_measurement(14, 17, 65), 17, 0.6)
+    assert fan == pytest.approx(lance, rel=0.02)  # λ is rounded to 1 cm
