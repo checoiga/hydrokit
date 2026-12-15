@@ -206,7 +206,10 @@ def _pipe(d: dict) -> Pipe:
 
 def load(path: str | Path) -> WellSystem:
     with open(path, "rb") as fh:
-        cfg = tomllib.load(fh)
+        return from_dict(tomllib.load(fh))
+
+
+def from_dict(cfg: dict) -> WellSystem:
     well = Well(**cfg["well"])
     dis = dict(cfg["discharge"])
     spr = dis.pop("sprinkler", None)
