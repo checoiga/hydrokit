@@ -367,6 +367,25 @@ By default the nozzle pressure is at least 10 bar (`min_nozzle_pressure_bar`):
 the impact model alone would accept large low-pressure fans, but slow drops did
 not lift thick grease in field tests.
 
+### Force at the weakest point of the spray
+
+A flat fan does not hit evenly: at an angle θ from its centre line the water
+travels d / cos θ, the sheet is wider and thicker and it lands at a slant, so
+the normal impact falls as cos⁴θ toward the edge (16 % of the centre value
+at the edge of a 110° fan, 81 % for 40°, 97 % for 15°). The designer builds
+the impact profile over the whole height of the part, adds the fans of one
+row where they overlap, and requires the force target at the weakest point,
+on the farthest surface and at the bottom of the pocket. The top and bottom
+edges of the part get the edge of one fan only.
+
+The sheet thickness (5°) is calibrated so the model's impact at 30 cm matches
+the unit impact per square inch that Spraying Systems publishes for flat fans
+(30 % of the total at 15°, 18 % at 25°, 12 % at 40°, 7 % at 65°, 5 % at 80°).
+`max_fan_distance_m` (0.5 m by default) limits the path from a nozzle to the
+edge of its fan: the manufacturer gives 15–20 cm as ideal for cleaning and
+publishes impact at 30 cm; farther out the sheet breaks into drops. Calibrate
+the air loss for fans with the second field test.
+
 ### Conveyor speed from the hand rinse
 
 Leave `conveyor_speed_m_min` empty or `"auto"` and hydrokit suggests it: each
@@ -383,7 +402,7 @@ position. `hydrokit spray optimize brief.toml` (GUI: *Search for the smallest
 pump*) also moves the pipes and changes how many there are, and keeps the
 layout with the least pump shaft power that meets every rule:
 
-- the distance range (default 10–80 cm to the nearest face) is cut into zones;
+- the distance range (default 8–35 cm to the nearest face) is cut into zones;
 - each zone gets random starts (Monte Carlo), then a compass search walks
   downhill: one step each way on distance, pipes and jet directions, move to
   the best, halve the step when nothing improves (stops below 0.5 cm). It is
@@ -397,8 +416,8 @@ or add zones to check that the result holds. About 60 layouts, 2–4 minutes.
 
 ```toml
 [search]            # optional, read by `spray optimize` and the GUI
-distance_from_m = 0.10
-distance_to_m = 0.80
+distance_from_m = 0.08
+distance_to_m = 0.35
 zones = 4
 seed = 1
 ```
