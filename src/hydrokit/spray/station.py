@@ -22,7 +22,7 @@ import math
 
 from hydrokit.spray import cavity as cav_mod
 from hydrokit.spray import manifold
-from hydrokit.catalogs import altamira_tx
+from hydrokit.catalogs import altamira_tx, comet
 from hydrokit.hydraulics import power, pumps, thermal
 from hydrokit.spray import coverage, impact, nozzles
 from hydrokit.spray.nozzles import Nozzle
@@ -546,7 +546,8 @@ def report(r: StationResult, catalog: bool = True) -> str:
         ]
         if catalog:
             lines += ["#" + ln if ln.startswith("## ") else ln
-                      for ln in altamira_tx.render_candidates(q_ask, p_ask, r.point.nozzle_pressure_bar)]
+                      for ln in altamira_tx.render_candidates(q_ask, p_ask, r.point.nozzle_pressure_bar)
+                      + comet.render_candidates(q_ask, p_ask)]
     lines.append("## Operating point")
     pump_name = st.pump.name
     lines.append(f"- Pump: {pump_name}")

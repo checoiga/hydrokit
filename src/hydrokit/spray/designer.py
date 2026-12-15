@@ -43,7 +43,7 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from ..catalogs import altamira_tx
+from ..catalogs import altamira_tx, comet
 from ..hydraulics import pumps
 from ..hydraulics.pipes import Pipe
 from ..units import gpm_to_lpm
@@ -705,6 +705,7 @@ def _render(d: Design) -> str:
     lines.append("")
     lines += altamira_tx.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m),
                                           o.pressure_bar)
+    lines += comet.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m))
     lines += _recommendation_section(d)
     lines += _size_table(d)
     lines += _conventional_section(d) if not d.brief.restricted else []
