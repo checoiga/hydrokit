@@ -69,6 +69,7 @@
   .alert.bad { background: var(--bad-soft); border: 1px solid #f0a8a2; }
   .alert ul { margin: 4px 0 0; padding-left: 20px; }
   .alert h3 { margin: 0; font-size: 14px; }
+  .diagram svg { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
   .report h2 { font-size: 17px; margin: 18px 0 6px; }
   .report h3 { font-size: 15px; margin: 16px 0 6px; }
   .report table { border-collapse: collapse; margin: 6px 0 12px; font-size: 14px; }
@@ -117,6 +118,7 @@
     <div class="status" id="status"><span class="dot"></span><span id="status-text">Ready</span></div>
     <div id="error"></div>
     <div class="cards" id="cards"></div>
+    <div id="diagram" class="diagram"></div>
     <div id="warnings"></div>
     <div class="report" id="report"><p class="empty">Fill in the form or load an example. Results update as you type.</p></div>
   </section>
@@ -298,8 +300,8 @@ const MODULES = {
         { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
       ]},
       { title: "Bars", fields: [
-        { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.15, min: 0.01, h: "Sets the nozzle spacing" },
-        { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.45, min: 0.01, h: "Checked for impact" },
+        { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.5, min: 0.01, h: "Sets the nozzle spacing" },
+        { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.8, min: 0.01, h: "Checked for impact" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "2" },
         { k: "bars.max_bars", l: "Maximum number of bars", t: "int", d: 4, min: 1, h: "Total, both sides together" },
       ]},
@@ -656,6 +658,7 @@ function showResult(data) {
     ? [el("div", { class: "alert warn" }, el("h3", {}, `⚠ ${data.warnings.length} warning${data.warnings.length > 1 ? "s" : ""}`),
         el("ul", {}, ...data.warnings.map(w => el("li", {}, w))))]
     : []));
+  $("#diagram").innerHTML = data.diagram || "";
   lastReport = data.report;
   // Warnings already sit in the box above the report: do not repeat them.
   const body = data.report.split(/\n## Warnings\n/)[0];
@@ -735,7 +738,7 @@ function selectModule(name, focus = false) {
   sel.replaceChildren(...(examples[name] || []).map(e => el("option", { value: e }, e.replace(/_/g, " "))));
   $("#load-example").disabled = !(examples[name] || []).length;
   sel.hidden = !(examples[name] || []).length;
-  $("#cards").replaceChildren(); $("#warnings").replaceChildren(); $("#error").replaceChildren();
+  $("#cards").replaceChildren(); $("#warnings").replaceChildren(); $("#error").replaceChildren(); $("#diagram").innerHTML = "";
   $("#report").innerHTML = '<p class="empty">Calculating…</p>';
   renderForm(store.get("cfg:" + name));
   store.set("module", name);
