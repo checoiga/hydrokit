@@ -358,6 +358,10 @@ hydrokit's own recommendation shown next to your choice. Station files accept
 on the force rule: 10 means the jets must hit 10 % harder than the hand lance at
 the farthest surface. The results show the force reached against the lance in
 %; it is often above the asked margin because tip sizes come in steps.
+`impact_max_pct` (GUI: *Maximum margin on jet force*) caps it: 30 means at most
+30 % harder than the lance, so the design does not go far above what is needed.
+If no tip size lands inside the window, the closest layout above the minimum is
+shown with a note. 0 = no upper limit.
 
 By default the nozzle pressure is at least 10 bar (`min_nozzle_pressure_bar`):
 the impact model alone would accept large low-pressure fans, but slow drops did
