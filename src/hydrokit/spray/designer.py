@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..hydraulics import pumps
@@ -47,7 +47,8 @@ STOCK_SIZES = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 
 FAN_ANGLES = [15, 25, 40, 65]
 # Usual colours of quick-connect pressure-washer tips.
 TIP_COLOURS = {0: "red", 15: "yellow", 25: "green", 40: "white", 65: "black"}
-NOZZLE_TYPES = ("all", "flat", "rotary")
+NOZZLE_TYPES = ("all", "flat", "rotary", "15", "25", "40", "65")
+BAR_MODES = ("auto", "fixed", "oscillating")
 PRESSURES_BAR = [4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 100]
 CAVITY_TILTS = [20, 25, 30, 35, 40, 45, 50]
 
@@ -71,7 +72,9 @@ class Brief:
     fan_angles: list[int] = field(default_factory=lambda: list(FAN_ANGLES))
     min_size: float = 1.5  # smaller orifices clog with recirculated rinse water
     rotary: bool = True  # also consider rotary (turbo) nozzles
-    nozzle_types: str = "all"  # "all", "flat" (conventional quick-connect tips only) or "rotary"
+    nozzle_types: str = "all"  # "all", "flat" (any conventional tip), "rotary", or one angle: "15", "25", "40", "65"
+    size: float | None = None  # force one tip size (US gal/min at 4000 psi); None = choose
+    bar_mode: str = "auto"  # "auto", "fixed" or "oscillating"
     max_size: float = 10.0  # largest tip size considered
     optimise: str = "water"  # "water": least flow (less to recirculate and treat); "power": least energy
     oscillation_stroke_m: float = 0.25  # also try oscillating bars with this stroke; 0 = fixed only
@@ -98,6 +101,15 @@ class Brief:
             raise ValueError("optimise must be 'water' or 'power'")
         if self.nozzle_types not in NOZZLE_TYPES:
             raise ValueError(f"nozzle_types must be one of {NOZZLE_TYPES}")
+        if self.bar_mode not in BAR_MODES:
+            raise ValueError(f"bar_mode must be one of {BAR_MODES}")
+        if self.size is not None and self.size <= 0:
+            raise ValueError("Tip size must be positive")
+
+    @property
+    def restricted(self) -> bool:
+        """True if the user narrowed the choice (nozzle type, size or bar mode)."""
+        return self.nozzle_types != "all" or self.size is not None or self.bar_mode != "auto"
         if self.dose_factor <= 0:
             raise ValueError("dose_factor must be positive")
 
@@ -165,6 +177,7 @@ class Design:
     options: list[Option]  # best option for each fan angle
     supply: Pipe | None
     notes: list[str]
+    recommended: Option | None = None  # hydrokit's own pick when the brief narrowed the choice
 
 
 def _faces(brief: Brief) -> list[str]:
@@ -308,10 +321,12 @@ def design(brief: Brief) -> Design:
     pressures = [brief.nozzle_pressure_bar] if brief.nozzle_pressure_bar else [
         p for p in PRESSURES_BAR if p <= brief.max_pump_bar
     ]
-    sizes = [s for s in STOCK_SIZES if brief.min_size <= s <= brief.max_size]
+    sizes = [brief.size] if brief.size else [s for s in STOCK_SIZES if brief.min_size <= s <= brief.max_size]
     families = []
     if brief.nozzle_types in ("all", "flat"):
         families += [str(a) for a in brief.fan_angles]
+    elif brief.nozzle_types.isdigit():
+        families.append(brief.nozzle_types)
     if brief.nozzle_types == "rotary" or (brief.nozzle_types == "all" and brief.rotary):
         families.append("turbo:20")
     area_rate = brief.conveyor_speed_m_min * brief.height_m  # m²/min per face
@@ -320,7 +335,8 @@ def design(brief: Brief) -> Design:
         spread = 20 if fam.startswith("turbo") else int(fam)
         tilt, n = _cavity_tilt(brief, spread)
         notes += [x.replace(f"{spread}° fans", _family_name(fam)) for x in n]
-        modes = [False] + ([True] if brief.oscillation_stroke_m > 0 else [])
+        modes = {"fixed": [False], "oscillating": [True]}.get(
+            brief.bar_mode, [False] + ([True] if brief.oscillation_stroke_m > 0 else []))
         for osc in modes:
             probe = station.evaluate(_station(brief, _nozzle(fam, 3.0), 10.0, tilt,
                                               brief.distance_min_m, None, False, osc))
@@ -365,7 +381,11 @@ def design(brief: Brief) -> Design:
     if best is None:
         notes.append("No layout meets every rule. Look at the reasons in the options table: "
                      "move the bars closer, allow a higher pump pressure or lower the impact target.")
-    return Design(brief, best, options, best.result.station.pipe if best else None, notes)
+    rec = None
+    if brief.restricted:
+        free = replace(brief, nozzle_types="all", size=None, bar_mode="auto")
+        rec = design(free).best
+    return Design(brief, best, options, best.result.station.pipe if best else None, notes, rec)
 
 
 def _family_name(fam: str) -> str:
@@ -402,6 +422,10 @@ def from_dict(cfg: dict) -> Brief:
         kw["optimise"] = str(rules["optimise"])
     if rules.get("nozzle_types"):
         kw["nozzle_types"] = str(rules["nozzle_types"])
+    if rules.get("size") not in (None, "", "auto", 0):
+        kw["size"] = float(rules["size"])
+    if rules.get("bar_mode"):
+        kw["bar_mode"] = str(rules["bar_mode"])
     for key in ("dose_factor", "min_impact_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
@@ -514,7 +538,9 @@ def render(d: Design) -> str:
     worst_var = max((br.pipe.flow_variation for br in r.bars if br.pipe), default=0.0)
     lines.append(f"| Flow difference along a bar | {worst_var:.1%} | – | ≤ 5 % |")
     lines.append("")
-    lines += _conventional_section(d)
+    lines += _recommendation_section(d)
+    lines += _size_table(d)
+    lines += _conventional_section(d) if not d.brief.restricted else []
     lines += _options_table(d)
     if d.notes:
         lines += ["## Notes", ""] + [f"- {n}" for n in d.notes] + [""]
@@ -535,6 +561,62 @@ def _nozzle_words(o: Option) -> str:
         return f"rotary {o.family.split(':')[1]}° nozzle"
     colour = TIP_COLOURS.get(int(o.family))
     return f"{o.family}° flat fan" + (f", {colour} quick-connect tip" if colour else "")
+
+
+def _option_line(o: Option, margin: float) -> str:
+    r = o.result
+    return (f"{_nozzle_words(o)}, code {o.code} × {o.nozzle_count} on {len(r.bars)} "
+            f"{'oscillating' if o.oscillating else 'fixed'} bars → pump {r.point.flow_lpm * (1 + margin):.0f} L/min "
+            f"at {r.point.pump_pressure_bar * (1 + margin):.1f} bar")
+
+
+def _recommendation_section(d: Design) -> list[str]:
+    rec, b = d.recommended, d.brief
+    if rec is None:
+        return []
+    o = d.best
+    if o is not None and rec.code == o.code and rec.oscillating == o.oscillating \
+            and rec.pressure_bar == o.pressure_bar:
+        return ["## hydrokit's recommendation", "", "- Your choice is also the one hydrokit recommends.", ""]
+    lines = ["## hydrokit's recommendation", "",
+             f"- Recommended: {_option_line(rec, b.margin)}"]
+    if o is not None:
+        lines.append(f"- Your choice: {_option_line(o, b.margin)} — "
+                     f"{o.result.point.flow_lpm / rec.result.point.flow_lpm:.1f}× the water, "
+                     f"{o.result.hydraulic_kw / rec.result.hydraulic_kw:.1f}× the power")
+    lines += ["- Your choice is the design below; set the nozzle menu back to \"recommend\" to use hydrokit's.", ""]
+    return lines
+
+
+def _size_table(d: Design) -> list[str]:
+    """Flow of every stock size of the chosen type at the design pressure, in case
+    the supplier does not have the exact one: pick another and fix it in the menu."""
+    o, b = d.best, d.brief
+    if o is None:
+        return []
+    per = o.nozzle_count
+    area_rate = b.conveyor_speed_m_min * b.height_m
+    faces = 2 if b.sides == 2 else 1
+    lines = [f"## Other sizes of this nozzle at {o.pressure_bar:g} bar",
+             "If the supplier does not have the chosen size, pick a size here and set it in the menu "
+             "(rules.size): everything is recalculated.", "",
+             "| Size | Code | L/min per nozzle | Total flow | Dose per face | Impact, farthest | Meets every rule |",
+             "|---|---|---|---|---|---|---|"]
+    for size in [x for x in STOCK_SIZES if b.min_size <= x <= b.max_size]:
+        nz = _nozzle(o.family, size)
+        q = nz.flow(o.pressure_bar)
+        dose = per / faces * q / area_rate
+        code = (f"turbo {round(size * 10):03d}" if o.family.startswith("turbo")
+                else f"{int(o.family):02d}{round(size * 10):03d}")
+        mark = " **← chosen**" if size == o.size else ""
+        far = impact.peak_impact_bar(nz, o.pressure_bar, b.distance_max_m)
+        ok = dose >= b.target_dose * 0.999 and far >= b.target_impact
+        if b.cavity is not None:
+            path = b.distance_max_m / math.cos(math.radians(o.cavity_tilt_deg or 0.0)) + b.cavity.depth_m
+            ok = ok and impact.peak_impact_bar(nz, o.pressure_bar, path) >= b.target_impact
+        lines.append(f"| {size:g} | {code}{mark} | {q:.2f} | {q * per:.0f} L/min | {dose:.1f} L/m² | "
+                     f"{far:.4f} bar | {'yes' if ok else 'no'} |")
+    return lines + [""]
 
 
 def best_conventional(d: Design) -> Option | None:
@@ -565,7 +647,7 @@ def _conventional_section(d: Design) -> list[str]:
         f"- Dose {o.dose:.1f} L/m² per face, impact at the farthest surface {o.impact_far_bar:.4f} bar; "
         f"{r.point.flow_lpm / d.best.result.point.flow_lpm:.1f}× the water and "
         f"{o.result.hydraulic_kw / d.best.result.hydraulic_kw:.1f}× the power of the chosen layout",
-        "- Set `nozzle_types = \"flat\"` in [rules] to make this the design and get its full station check.",
+        "- Choose \"conventional tips\" in the nozzle menu (rules.nozzle_types = \"flat\") to make this the design.",
         "",
     ]
 
