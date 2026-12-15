@@ -19,3 +19,4 @@ jobs:
       - run: pytest -q
       - run: hydrokit spray station examples/spray/panel_rinse_plunger_turbo_oscillating.toml --strict
       - run: hydrokit water report examples/water/hypothetical_well_potable.toml
+      - run: hydrokit well report examples/pumping/well_to_tank.toml
