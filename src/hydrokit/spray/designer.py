@@ -113,10 +113,20 @@ class Brief:
     calibrated_from_test: bool = False
     schedule: str = "40"
     max_part_temperature_c: float | None = None
+    part_length_m: float | None = None  # along travel; default = hand-rinsed area / height
+    rinse_time_margin_pct: float = 25.0  # each part under the spray ≥ hand rinse time × (1 + this)
+    conveyor_speed_auto: bool = False  # True: hydrokit set the speed from the hand rinse time
 
     def __post_init__(self) -> None:
-        if self.height_m <= 0 or self.conveyor_speed_m_min <= 0:
-            raise ValueError("Height and conveyor speed must be positive")
+        if self.height_m <= 0:
+            raise ValueError("Height must be positive")
+        if not 0 <= self.rinse_time_margin_pct <= 500:
+            raise ValueError("rinse_time_margin_pct must be between 0 and 500 %")
+        if self.part_length_m is not None and self.part_length_m <= 0:
+            raise ValueError("Part length must be positive")
+        if self.conveyor_speed_m_min is None or self.conveyor_speed_m_min <= 0:
+            self.conveyor_speed_m_min = self.suggested_speed_m_min
+            self.conveyor_speed_auto = True
         if self.distance_min_m <= 0:
             raise ValueError("The nearest distance must be positive")
         far = self.distance_min_m + (self.cavity.depth_m if self.cavity else 0.0)
@@ -154,6 +164,23 @@ class Brief:
     @property
     def target_dose(self) -> float:
         return self.manual.dose_l_per_m2 * self.dose_factor
+
+    @property
+    def part_length(self) -> float:
+        """Length of the part along travel: given, or the hand-rinsed area over the height."""
+        return self.part_length_m or self.manual.area_m2 / self.height_m
+
+    @property
+    def suggested_speed_m_min(self) -> float:
+        """Fastest conveyor that keeps each part under the spray as long as the
+        hand rinse that works, plus the margin."""
+        t = self.manual.seconds_per_part * (1 + self.rinse_time_margin_pct / 100)
+        return round(self.part_length * 60 / t, 2)
+
+    @property
+    def line_rinse_time_s(self) -> float:
+        """Seconds each part spends passing the spray line (its length / speed)."""
+        return self.part_length * 60 / self.conveyor_speed_m_min
 
     @property
     def target_impact_max(self) -> float | None:
@@ -551,6 +578,13 @@ def _family_name(fam: str) -> str:
 # ---- input -------------------------------------------------------------------
 
 
+def _speed(v) -> float:
+    """Conveyor speed from a file or form: empty, 0 or "auto" = let hydrokit suggest it."""
+    if v in (None, "", "auto", 0):
+        return 0.0
+    return float(v)
+
+
 def from_dict(cfg: dict) -> Brief:
     part = cfg["part"]
     bars = cfg.get("bars", {})
@@ -559,7 +593,7 @@ def from_dict(cfg: dict) -> Brief:
     supply = cfg.get("supply_pipe", {})
     kw = dict(
         height_m=float(part["height_m"]),
-        conveyor_speed_m_min=float(part["conveyor_speed_m_min"]),
+        conveyor_speed_m_min=_speed(part.get("conveyor_speed_m_min")),
         distance_min_m=float(bars["distance_min_m"]),
         distance_max_m=float(bars["distance_max_m"]) if bars.get("distance_max_m") not in (None, "") else None,
         manual=station.ManualReference(**cfg["manual_reference"]),
@@ -568,6 +602,7 @@ def from_dict(cfg: dict) -> Brief:
         pitch_m=part.get("pitch_m"),
         cavity=cav_mod.Cavity(**cfg["cavity"]) if cfg.get("cavity") else None,
         max_part_temperature_c=part.get("max_temperature_c"),
+        part_length_m=float(part["length_m"]) if part.get("length_m") not in (None, "", 0) else None,
     )
     if "rotary" in rules:
         kw["rotary"] = bool(rules["rotary"])
@@ -587,6 +622,8 @@ def from_dict(cfg: dict) -> Brief:
         kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
+    if part.get("rinse_time_margin_pct") not in (None, ""):
+        kw["rinse_time_margin_pct"] = float(part["rinse_time_margin_pct"])
     for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "impact_max_pct", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
@@ -629,6 +666,18 @@ def _pipe_name(d_mm: float, schedule: str) -> str:
     return f"{d_mm:g} mm ID"
 
 
+def _speed_line(b: Brief) -> str:
+    hand = b.manual.seconds_per_part
+    want = hand * (1 + b.rinse_time_margin_pct / 100)
+    head = (f"- Conveyor speed suggested by hydrokit: **{b.conveyor_speed_m_min:g} m/min**" if b.conveyor_speed_auto
+            else f"- Conveyor speed: {b.conveyor_speed_m_min:g} m/min (suggested ≤ {b.suggested_speed_m_min:g} m/min)")
+    tail = (f": each part ({b.part_length:.2f} m long) spends {b.line_rinse_time_s:.0f} s passing the spray, "
+            f"vs {hand:g} s by hand + {b.rinse_time_margin_pct:g} % margin = {want:.0f} s")
+    if not b.conveyor_speed_auto and b.line_rinse_time_s < want * 0.999:
+        tail += " – **shorter than the hand rinse with margin: slow the conveyor down**"
+    return head + tail
+
+
 def render(d: Design) -> str:
     with impact.attenuation(d.brief.air_attenuation_m):
         return _render(d)
@@ -641,6 +690,7 @@ def _render(d: Design) -> str:
         "## Brief",
         f"- Height to rinse: {b.height_m:g} m, conveyor {b.conveyor_speed_m_min:g} m/min, "
         f"{'both sides' if b.sides == 2 else 'one side'}",
+        _speed_line(b),
         f"- Bars {b.distance_min_m * 100:g} cm from the nearest surface, "
         f"{b.distance_max_m * 100:g} cm from the farthest",
         f"- By hand: {b.manual.flow_lpm:g} L/min at {b.manual.pressure_bar:g} bar, "
