@@ -11,8 +11,7 @@ pitch_m = 1.5
 max_temperature_c = 40       # plastic: no hot water
 
 [bars]
-distance_min_m = 0.5         # bar to the nearest surface of the part
-distance_max_m = 0.8         # bar to the farthest surface to rinse
+distance_min_m = 0.5         # bar to the face of the part (the pocket depth is added for its bottom)
 sides = 1                    # only the front face needs rinsing
 max_bars = 4                 # jet directions: 2 tilted along travel, 2 along the pipe
 pipes_per_side = 2           # rigid pipes that carry them (4 nozzles each)
@@ -35,6 +34,7 @@ min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a r
 impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
 min_nozzle_pressure_bar = 10 # jet speed for thick grease; adjust after a test
 overlap = 0.3                # at the nearest distance
+max_overspray = 0.10         # at most 10 % of the water may miss the part
 rotary = false               # true only if you can buy rotary (turbo) nozzles
 nozzle_types = "all"         # "flat" = any conventional tip; "15", "25", "40", "65" = one angle; "rotary"
 optimise = "power"           # least energy; "water" = least flow
@@ -44,7 +44,7 @@ bar_mode = "fixed"           # rigid pipes; "oscillating" or "auto" if you have 
 [pump]
 max_pressure_bar = 150       # pressure-washer class plunger pump allowed
 margin = 0.10
-efficiency = 0.6
+efficiency = 0.7             # typical best efficiency of a multistage pump
 
 [supply_pipe]
 length_m = 8
