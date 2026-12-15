@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "spraywash"
-version = "0.2.0"
-description = "Design calculations for industrial spray washing and rinsing of greasy parts"
+name = "hydrokit"
+version = "0.3.0"
+description = "Engineering calculations for hydraulic systems and water treatment"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Sergio Arturo Iga Buitrón" }]
@@ -21,7 +21,7 @@ classifiers = [
 dev = ["pytest>=7"]
 
 [project.scripts]
-spraywash = "spraywash.cli:main"
+hydrokit = "hydrokit.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

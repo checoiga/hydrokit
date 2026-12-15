@@ -1,57 +1,111 @@
-# spraywash
+# hydrokit
 
-Design calculations for industrial **spray washing and rinsing of greasy parts**:
-trays, crates, panels, machined parts and anything else that today is cleaned by a
-person with a pressure washer and that you want to move onto a conveyor with fixed
-spray bars.
+Engineering calculations for **hydraulic systems and water treatment**, written
+by a physicist who designs and installs water treatment and pumping systems.
 
-It answers the questions that come up when a wash line is being built or does not
-work:
+It covers the questions that come up when a system is being designed or does
+not work:
 
-- How much water does each nozzle pass, and at what pressure?
-- How many nozzles does a bar need to cover the part, and how far apart?
-- Where does my pump actually operate with these nozzles and this pipe?
-- Does the automatic station clean as hard as the person with the lance did?
-- Do the jets reach every wall and the bottom of a pocket or cup, and how hard
-  do they hit there?
-- Flat fans or rotary (turbo) nozzles? Fixed or oscillating bars?
-- Which pump type: plunger, multistage centrifugal or peripheral?
-- What motor does it need, and is hot water allowed for this part?
+- Is this lab analysis consistent? Does the water scale or corrode?
+- What does a well water need to become **drinking water** (filter, soften,
+  chlorinate) or **purified water** (reverse osmosis)?
+- How big is the softener, the filter, the carbon bed, the RO unit, the
+  chlorine dosing and the contact tank?
+- Where does this pump operate with this pipe? Two pumps in series or in
+  parallel? At another speed? Will it cavitate at this altitude?
+- How do I rinse greasy parts on a conveyor as well as a person with a
+  pressure washer does?
 
-> Status: early development (v0.1). Calculations are tested against hand
-> calculations, but always confirm a design with a test on real parts.
+> Status: active development (v0.3). Every model is tested against hand
+> calculations, but always confirm a design with the equipment makers' data
+> and with a test.
 
 ## Install
 
 ```bash
-git clone https://github.com/<your-user>/spraywash.git
-cd spraywash
+git clone https://github.com/checoiga/hydrokit.git
+cd hydrokit
 pip install -e ".[dev]"
 pytest
 ```
 
 No runtime dependencies: only the Python 3.11+ standard library.
 
-## Quick start
+## What is inside
 
-Evaluate a station described in a TOML file:
+| Package | Contents |
+|---|---|
+| `hydrokit.water` | density, viscosity, vapour pressure of water, 0–100 °C |
+| `hydrokit.hydraulics` | pipe and fitting losses (Darcy-Weisbach), pump curves, operating point against pipes and emitters, pumps in series/parallel, affinity laws, NPSH and altitude, power and motor size, heating |
+| `hydrokit.treatment` | water analysis (ion balance, hardness, alkalinity, TDS), LSI/RSI and silica, softeners, reverse osmosis projection, media and carbon filters, chlorination, NOM-127-SSA1-2021 limits, treatment-train proposal |
+| `hydrokit.spray` | application: spray nozzles, impact versus distance, rotary nozzles, cavity coverage, conveyor wash/rinse stations |
+
+## Water treatment
 
 ```bash
-spraywash station examples/panel_rinse_multistage_turbo.toml
-spraywash station examples/panel_rinse_plunger_turbo_oscillating.toml
+hydrokit water report examples/water/hypothetical_well_potable.toml
+hydrokit water report examples/water/hypothetical_well_purified.toml
+hydrokit water chlorine --flow 10 --hours 18 --demand 0.8 --residual 1.0
 ```
 
-Compare several designs side by side:
+The report checks the analysis (ion balance, measured versus calculated TDS),
+computes the scaling indices, compares the raw water with the drinking-water
+limits and proposes a treatment train in which **every step says why it is
+there**:
 
-```bash
-spraywash compare examples/*.toml
+- **Potable** (`purpose = "potable"`): raw well water made fit for human use
+  and consumption. Iron/manganese → oxidation and catalytic filter;
+  multimedia filter; softener on just the fraction of the flow needed to meet
+  the hardness target after blending; reverse osmosis only on the fraction
+  needed if TDS, sulfate or nitrate exceed the limit; chlorination sized from
+  the dose, the product and a CT target.
+- **Purified** (`purpose = "purified"`): filters, carbon, softening when
+  hardness limits the recovery, reverse osmosis on the full flow, UV.
+
+Example output for the hypothetical potable well (10 m³/h):
+
+```
+1. Pre-chlorination + catalytic filter — Fe 0.90 / Mn 0.20 mg/L above 0.3 / 0.15
+2. Multimedia filter — Suspended solids and turbidity
+3. Softener — Hardness 548 above 250 mg/L CaCO3
+   - 59% of the flow (5.94 m³/h), blended with the rest; 34 ft³ resin, regenerates every 1.0 d
+4. Chlorination — Free residual 1 mg/L (limits 0.2–1.5 mg/L, NOM-127-SSA1-2021)
+   - dose 1.50 mg/L (estimated demand: run a jar test)
+   - 2.08 L/day of sodium hypochlorite 13%, dosing pump ≈ 0.12 L/h neat
+   - contact tank ≥ 8.33 m³ for CT 15 mg·min/L
 ```
 
-Check one nozzle, or how its impact falls with distance:
+Models used: Langelier/Ryznar indices; amorphous silica solubility
+(Fournier); resin capacity versus salt dose; RO salt passage on the log-mean
+feed concentration and concentrate scaling limits with and without
+antiscalant; filter area from service rate; carbon volume from empty-bed
+contact time; chlorine demand from Fe²⁺/Mn²⁺ stoichiometry; contact volume
+from CT and a baffling factor.
+
+Default limits come from NOM-127-SSA1-2021 (Mexico). Check the official text:
+microbiological, metal and by-product limits also apply and are not covered.
+
+## Hydraulics
 
 ```bash
-spraywash nozzle hp:25030 --pressure 100
-spraywash impact turbo:030:20 --pressure 15 --distances 10 25 50
+hydrokit pump npsh --altitude 1600 --static -3 --loss 0.8 --temp 25 --npshr 4
+```
+
+```python
+from hydrokit.hydraulics import pumps
+from hydrokit.hydraulics.pipes import Pipe
+
+a = pumps.PumpCurve.from_head("pump A", [(0, 60), (100, 50), (200, 25)])
+two = pumps.in_parallel("2 × A", a, a)
+slow = pumps.affinity(a, 0.8)          # 80 % speed with a variable drive
+```
+
+## Application: spray washing and rinsing of parts
+
+```bash
+hydrokit spray compare examples/spray/*.toml
+hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
+hydrokit spray impact turbo:030:20 --pressure 15 --distances 10 25 50
 ```
 
 ### Example: three ways to rinse the same hypothetical part
@@ -85,7 +139,7 @@ What it shows:
   harder than the distant lance hits the face. A high-pressure plunger pump is
   not needed for this part.
 
-## Cavities (pockets, cups, recesses)
+### Cavities (pockets, cups, recesses)
 
 A pocket is analysed in two sections through its axis: along the conveyor
 travel and along the bar. Each spray is a fan of straight rays around its tilt;
@@ -98,37 +152,7 @@ than 75° from its normal only graze it and are not counted.
 Useful rule: a tilt β reaches a wall all the way to the bottom corner only if
 tan β ≤ W/h. The tool suggests ±70 % of that angle.
 
-## Physics used
-
-| Topic | Model |
-|---|---|
-| Nozzle flow | Q = K·√Δp, from one catalogue or measured point |
-| Nozzle codes | ISO 10625 agricultural sizes; pressure-washer 5-digit codes (angle + size = gal/min at 4000 psi) |
-| Jet | v = Cv·√(2Δp/ρ); impact F = ρ·Q·v at the nozzle exit |
-| Impact vs distance | F spread over the struck area: fan sheet (spray angle × thickness angle), cone, or a slowly diverging round jet for solid-stream and rotary nozzles |
-| Footprint | w = 2·d·tan(θ/2), with d/cos(tilt) for tilted nozzles |
-| Cavities | 2D ray geometry in the travel and bar planes, grazing cut-off |
-| Pipes | Darcy-Weisbach, Swamee-Jain friction factor, Vogel viscosity, fitting K values |
-| Pumps | Centrifugal/peripheral curves (bar or m of head) against the system curve; plunger pumps with unloader |
-| Power | Δp·Q, pump efficiency, standard motor sizes with a service factor |
-| Heat | ṁ·cp·ΔT, once-through versus recirculation with make-up water |
-
-Known limitations and assumptions:
-
-- Impact assumes the jet only spreads geometrically; air drag and break-up
-  change it beyond 40–50 cm. Far from the nozzle a jet becomes droplets, which
-  clean by individual droplet impacts that an average pressure does not
-  capture, so compare long-distance manual washing with care and confirm with
-  a test.
-- Rotary (turbo) nozzles made for pressure washers need a minimum pressure
-  and flow to spin; check the maker's data before using them at 10–20 bar, or
-  use 0°/15° nozzles on oscillating bars instead.
-- Jet divergence (1° half-angle) and fan thickness (3°) are typical values
-  that change the peak impact a lot: calibrate them with a test.
-- Fan footprints are treated as uniform; cavities as rectangular sections.
-- Oscillating bars are assumed to sweep their full nozzle spacing.
-
-## Station file format
+### Station file format
 
 ```toml
 name = "My station"
@@ -180,23 +204,27 @@ supply_c = 20
 makeup_fraction = 0.1
 ```
 
+
+Known limitations of the spray models: impact assumes geometric spreading only
+(values beyond 40–50 cm are rough, and far from the nozzle a jet breaks into
+droplets); jet divergence and fan thickness are typical values to calibrate;
+cavities are rectangular sections; rotary nozzles made for pressure washers
+need a minimum pressure to spin.
+
 ## Roadmap
 
-- [x] Rotary (turbo) nozzles and impact versus distance
-- [x] Coverage of cavities and oscillating bars
-- [ ] Exposure time per point: conveyor speed, oscillation frequency and rotor speed
-- [ ] Air drag and jet break-up in the impact model
-- [ ] Wash-tank sizing, oil skimming and filtration of the recirculated water
-- [ ] Air-knife drying after the rinse
-- [ ] Pump and nozzle catalogues as data files
-- [ ] Spanish report output and PDF datasheet
+- [ ] Hydropneumatic (pressure tank) systems and booster sets
+- [ ] Solar pumping: PV array sizing for a pump and a daily volume
+- [ ] Pipe networks with loops (Hardy-Cross / Newton) and water hammer
+- [ ] pH adjustment, fluoride and arsenic removal, UV dose
+- [ ] Oil–water separation for wash-water recirculation
+- [ ] Spray: exposure time per point, air drag in the impact model
+- [ ] Spanish report output and PDF datasheets
 
 ## Data and privacy
 
 The repository contains only made-up examples. Keep real customer data,
-drawings and prices outside the project folder altogether (a `private/`
-folder is also ignored by Git as a safety net, but tools working inside the
-folder can still read it).
+drawings and prices outside the project folder.
 
 ## License
 
