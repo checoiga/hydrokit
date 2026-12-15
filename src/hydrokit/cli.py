@@ -3,6 +3,8 @@
     hydrokit water report examples/water/hypothetical_well_potable.toml
     hydrokit water chlorine --flow 10 --hours 18 --demand 0.8 --residual 1.0
     hydrokit pump npsh --altitude 1600 --static -3 --loss 0.8 --temp 25 --npshr 4
+    hydrokit well report examples/pumping/well_to_tank.toml
+    hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
     hydrokit spray compare examples/spray/*.toml
     hydrokit spray nozzle hp:25030 --pressure 100
@@ -15,6 +17,7 @@ import argparse
 import sys
 
 from hydrokit.hydraulics import pumps
+from hydrokit.pumping import irrigation, well
 from hydrokit.spray import impact, nozzles, station
 from hydrokit.treatment import chlorination, report
 
@@ -54,6 +57,24 @@ def _pump_npsh(args: argparse.Namespace) -> int:
         m = pumps.cavitation_margin_m(a, args.npshr)
         print(f"Margin over NPSHr + 0.5 m: {m:+.2f} m → {'OK' if m >= 0 else 'CAVITATION RISK'}")
         return 0 if m >= 0 else 1
+    return 0
+
+
+# ---- wells and irrigation ----------------------------------------------------
+
+
+def _well_report(args: argparse.Namespace) -> int:
+    print(well.render(well.load(args.file)))
+    return 0
+
+
+def _well_lateral(args: argparse.Namespace) -> int:
+    spr = irrigation.Sprinkler("sprinkler", args.flow, args.pressure)
+    d, res = irrigation.smallest_diameter(spr, args.count, args.spacing, args.diameters,
+                                          elevation_change_m=args.slope)
+    print(f"Smallest diameter meeting the 20 % rule: {d:g} mm")
+    print(f"Flow {res.flow_lpm:.0f} L/min, friction {res.friction_m:.2f} m, inlet {res.inlet_pressure_bar:.2f} bar, "
+          f"variation {res.pressure_variation:.0%}, velocity {res.velocity_m_s:.2f} m/s")
     return 0
 
 
@@ -120,6 +141,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--temp", type=float, default=20.0, help="°C")
     p.add_argument("--npshr", type=float, help="NPSH required by the pump, m")
     p.set_defaults(func=_pump_npsh)
+
+    wl = top.add_parser("well", help="well pumping and irrigation").add_subparsers(dest="cmd", required=True)
+    p = wl.add_parser("report", help="TDH, pipes, irrigation and pump candidates from a TOML file")
+    p.add_argument("file")
+    p.set_defaults(func=_well_report)
+    p = wl.add_parser("lateral", help="smallest lateral diameter for a row of sprinklers")
+    p.add_argument("--flow", type=float, required=True, help="L/min per sprinkler")
+    p.add_argument("--pressure", type=float, required=True, help="sprinkler pressure, bar")
+    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--spacing", type=float, required=True, help="m")
+    p.add_argument("--slope", type=float, default=0.0, help="elevation change along the lateral, m (+ uphill)")
+    p.add_argument("--diameters", type=float, nargs="+", default=[26.6, 35.1, 40.9, 52.5, 62.7],
+                   help="internal diameters to try, mm")
+    p.set_defaults(func=_well_lateral)
 
     spray = top.add_parser("spray", help="spray washing and rinsing").add_subparsers(dest="cmd", required=True)
     p = spray.add_parser("station", help="evaluate a wash/rinse station from a TOML file")
