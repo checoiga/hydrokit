@@ -6,7 +6,8 @@ name = "Rinse design with conventional flat-fan tips (hypothetical)"
 
 [part]
 height_m = 1.0               # height to rinse
-conveyor_speed_m_min = 1.5
+conveyor_speed_m_min = "auto"  # hydrokit suggests it: hand rinse time + margin
+rinse_time_margin_pct = 25     # each part under the spray ≥ hand time × 1.25
 pitch_m = 1.5
 max_temperature_c = 40       # plastic: no hot water
 
