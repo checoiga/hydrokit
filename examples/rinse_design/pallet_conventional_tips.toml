@@ -12,7 +12,7 @@ pitch_m = 1.5
 max_temperature_c = 40       # plastic: no hot water
 
 [bars]
-distance_min_m = 0.5         # bar to the face of the part (the pocket depth is added for its bottom)
+distance_min_m = 0.15        # bar to the face of the part; with the 25 cm pocket the farthest surface is 40 cm
 sides = 1                    # only the front face needs rinsing
 max_bars = 4                 # jet directions: 2 tilted along travel, 2 along the pipe
 pipes_per_side = 2           # rigid pipes that carry them (4 nozzles each)
@@ -36,6 +36,7 @@ min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a r
 impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
 impact_safety_pct = 0        # extra jet force over the lance, % (10 = 10 % harder, for margin)
 impact_max_pct = 0           # upper limit over the lance, % (0 = no limit)
+max_fan_distance_m = 0.5     # nozzle to the fan edge on the farthest surface (sheet breaks up farther)
 min_nozzle_pressure_bar = 10 # jet speed for thick grease; adjust after a test
 air_attenuation_m = 3.0      # jet force lost in air; calibrate with a second test
 overlap = 0.3                # at the nearest distance
