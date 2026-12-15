@@ -30,7 +30,7 @@ from hydrokit.building import booster
 from hydrokit.pumping import well
 from hydrokit import __version__
 from hydrokit.catalogs import choose
-from hydrokit.spray import designer, station
+from hydrokit.spray import designer, optimize, station
 from hydrokit.treatment import report as water_report
 from hydrokit.wastewater import machining
 
@@ -159,7 +159,12 @@ def calc_spray(cfg: dict) -> dict:
 
 
 def calc_rinse(cfg: dict) -> dict:
-    d = designer.design(designer.from_dict(cfg))
+    search = None
+    if cfg.get("search") and cfg["search"].get("enabled", True):
+        search = optimize.search(designer.from_dict(cfg), **optimize.from_dict(cfg))
+        d = search.best.design if search.best else designer.design(designer.from_dict(cfg))
+    else:
+        d = designer.design(designer.from_dict(cfg))
     o = d.best
     if o is None:
         return {"summary": [_card("Result", "no layout meets the rules", "warn")],
@@ -168,6 +173,11 @@ def calc_rinse(cfg: dict) -> dict:
     pipes = designer.physical_pipes(d)
     cards = [
         _card("Pump to look for", f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", "ok"),
+        _card("Conveyor speed" + (" (suggested)" if d.brief.conveyor_speed_auto else ""),
+              f"{d.brief.conveyor_speed_m_min:g} m/min · {d.brief.line_rinse_time_s:.0f} s per part "
+              f"(hand {d.brief.manual.seconds_per_part:g} s + {d.brief.rinse_time_margin_pct:g} %)",
+              "ok" if d.brief.line_rinse_time_s >= d.brief.manual.seconds_per_part
+              * (1 + d.brief.rinse_time_margin_pct / 100) * 0.999 else "warn"),
         _card("Nozzle", f"{o.code} × {o.nozzle_count}"),
         _card("Pipes", f"{len(pipes)} {'oscillating' if o.oscillating else 'fixed'}, "
                        f"{max(len(p.nozzles) for p in pipes)} nozzles each"),
@@ -193,7 +203,13 @@ def calc_rinse(cfg: dict) -> dict:
         cards.append(_card("With conventional tips",
                            f"{conv.code} × {conv.nozzle_count} · {conv.result.point.flow_lpm * (1 + m):.0f} L/min @ "
                            f"{conv.result.point.pump_pressure_bar * (1 + m):.1f} bar"))
-    return {"summary": cards, "warnings": d.notes, "report": designer.render(d),
+    if search is not None and search.best is not None:
+        t = search.best
+        cards.insert(0, _card("Smallest pump found",
+                              f"pipes {t.point.distance_m * 100:.0f} cm from the face · {t.point.pipes} pipe(s) · "
+                              f"{t.shaft_kw:.1f} kW shaft ({search.evaluations} layouts tried)", "ok"))
+    report = optimize.render(search) if search is not None else designer.render(d)
+    return {"summary": cards, "warnings": d.notes, "report": report,
             "diagram": designer.diagram_svg(d)}
 
 
