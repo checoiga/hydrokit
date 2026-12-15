@@ -172,7 +172,8 @@ def calc_rinse(cfg: dict) -> dict:
         cards.append(_card("With conventional tips",
                            f"{conv.code} × {conv.nozzle_count} · {conv.result.point.flow_lpm * (1 + m):.0f} L/min @ "
                            f"{conv.result.point.pump_pressure_bar * (1 + m):.1f} bar"))
-    return {"summary": cards, "warnings": d.notes, "report": designer.render(d)}
+    return {"summary": cards, "warnings": d.notes, "report": designer.render(d),
+            "diagram": designer.diagram_svg(d)}
 
 
 CALCULATORS = {
