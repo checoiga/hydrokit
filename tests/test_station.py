@@ -115,3 +115,25 @@ def test_cli_commands_run(capsys):
     assert cli.main(["spray", "compare", *files]) == 0
     out = capsys.readouterr().out
     assert out.count("\n| ") >= len(files)
+
+
+def test_design_mode_returns_duty_point():
+    from hydrokit.spray import station
+    from hydrokit.hydraulics import pumps
+    st = station.load("examples/spray/panel_rinse_design_pump.toml")
+    assert isinstance(st.pump, pumps.DutyRequest)
+    r = station.evaluate(st)
+    q = sum(b.flow_lpm for b in r.bars)
+    assert abs(r.point.flow_lpm - q) < 1e-6
+    assert abs(r.point.nozzle_pressure_bar - 20.0) < 1e-9
+    assert r.point.pump_pressure_bar > 20.0
+    text = station.report(r)
+    assert "## Pump to look for" in text
+    assert "multistage centrifugal" in text
+
+
+def test_suggest_pump_type():
+    from hydrokit.hydraulics import pumps
+    assert "plunger" in pumps.suggest_pump_type(100)
+    assert "multistage" in pumps.suggest_pump_type(20)
+    assert "centrifugal" in pumps.suggest_pump_type(4)
