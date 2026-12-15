@@ -157,11 +157,13 @@ def calc_rinse(cfg: dict) -> dict:
         return {"summary": [_card("Result", "no layout meets the rules", "warn")],
                 "warnings": d.notes, "report": designer.render(d)}
     r, m = o.result, d.brief.margin
+    pipes = designer.physical_pipes(d)
     cards = [
         _card("Pump to look for", f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", "ok"),
         _card("Nozzle", f"{o.code} × {o.nozzle_count}"),
-        _card("Bars", f"{len(r.bars)} {'oscillating' if o.oscillating else 'fixed'}, {r.bars[0].layout.nozzle_count} nozzles each"),
-        _card("Bar pipe", f"{r.bars[0].pipe.nominal or r.bars[0].pipe.diameter_mm} · {max(b.bar_length_m for b in r.bars) * 100:.0f} cm"),
+        _card("Pipes", f"{len(pipes)} {'oscillating' if o.oscillating else 'fixed'}, "
+                       f"{max(len(p.nozzles) for p in pipes)} nozzles each"),
+        _card("Pipe size", f"{pipes[0].pipe.nominal if pipes[0].pipe else '–'} · {max(p.length_m for p in pipes) * 100:.0f} cm"),
         _card("Supply pipe", designer._pipe_name(d.supply.diameter_mm, d.brief.schedule)),
         _card("Dose vs by hand", f"{o.dose:.1f} vs {d.brief.manual.dose_l_per_m2:.1f} L/m²"),
     ]
