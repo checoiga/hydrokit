@@ -13,7 +13,7 @@ max_temperature_c = 40       # plastic: no hot water
 [bars]
 distance_min_m = 0.5         # bar to the nearest surface of the part
 distance_max_m = 0.8         # bar to the farthest surface to rinse
-sides = 2                    # bars on both sides of the conveyor
+sides = 1                    # only the front face needs rinsing
 max_bars = 4                 # total, both sides together (rigid, fixed pipes)
 
 [manual_reference]           # how it is done by hand today (hypothetical)
@@ -32,7 +32,7 @@ depth_m = 0.25
 dose_factor = 1.0            # dose ≥ manual dose × this
 min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a rule
 impact_factor = 1.0          # hit at least as hard as the hand lance (field tests: low pressure does not clean)
-min_nozzle_pressure_bar = 0  # lowest pressure that cleaned in a test
+min_nozzle_pressure_bar = 10 # jet speed for thick grease; adjust after a test
 overlap = 0.3                # at the nearest distance
 rotary = false
 nozzle_types = "flat"        # conventional quick-connect tips only
