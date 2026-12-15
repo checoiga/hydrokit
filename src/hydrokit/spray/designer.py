@@ -14,7 +14,10 @@ Design rules (all can be changed in the brief):
   narrowest, so the pattern still overlaps there (30 % by default). Farther
   surfaces get more overlap.
 * Peak impact at the FARTHEST distance (and at the worst point of a cavity)
-  must be at least what the hand lance gives (and min_impact_bar, if set).
+  must be at least min_impact_bar and impact_factor × the hand lance's peak.
+  Both are 0 by default: the lance's force lands on a thin stripe the
+  operator sweeps around, and after a degreaser soak the rinse needs water and
+  reach, not force. The lance value is always shown for reference.
   When a soak in degreaser does the cleaning, the rinse needs water and reach
   more than force.
 * Flat fans run from 3 bar up; rotary nozzles from 10 bar, below which they
@@ -65,7 +68,8 @@ class Brief:
     pitch_m: float | None = None
     cavity: cav_mod.Cavity | None = None
     dose_factor: float = 1.0
-    min_impact_bar: float = 0.0  # raise it if the soil needs force; the lance value is the floor
+    min_impact_bar: float = 0.0  # force needed at the farthest surface, if the soil needs it
+    impact_factor: float = 0.0  # impact ≥ this × the hand lance peak; 0 = not a rule
     overlap: float = 0.3
     max_pump_bar: float = 25.0  # 25 bar keeps it within multistage centrifugal pumps
     nozzle_pressure_bar: float | None = None  # fix it, or let the designer choose
@@ -122,7 +126,7 @@ class Brief:
 
     @property
     def target_impact(self) -> float:
-        return max(self.min_impact_bar, self.manual.peak_impact_bar)
+        return max(self.min_impact_bar, self.manual.peak_impact_bar * self.impact_factor)
 
 
 @dataclass
@@ -269,7 +273,7 @@ def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
 def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pipe:
     """Smallest pipe on the schedule with velocity ≤ max_velocity."""
     for nominal, d in PIPE_ID_MM[brief.schedule].items():
-        if d < 12.0:
+        if d < 15.0:  # nothing smaller than 1/2" for the supply line
             continue
         pipe = Pipe(brief.supply_length_m, d, brief.supply_material, brief.supply_fittings_k)
         if pipe.velocity(flow_lpm) <= max_velocity:
@@ -440,7 +444,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["max_bars"] = int(bars["max_bars"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -489,8 +493,9 @@ def render(d: Design) -> str:
         f"{b.manual.spray_angle_deg:g}° tip at {b.manual.distance_m:g} m, "
         f"{b.manual.seconds_per_part:g} s for {b.manual.area_m2:g} m² → "
         f"{b.manual.dose_l_per_m2:.1f} L/m², peak impact {b.manual.peak_impact_bar:.4f} bar",
-        f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face, impact ≥ {b.target_impact:.4f} bar "
-        "at the farthest surface" + (", every cavity surface reached" if b.cavity else ""),
+        f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face"
+        + (f", impact ≥ {b.target_impact:.4f} bar at the farthest surface" if b.target_impact > 0 else
+           " (impact shown, not a rule)") + (", every cavity surface reached" if b.cavity else ""),
         "",
     ]
     o = d.best
@@ -542,10 +547,10 @@ def render(d: Design) -> str:
         "|---|---|---|---|",
         f"| Water dose per face | {o.dose:.1f} L/m² | {b.manual.dose_l_per_m2:.1f} L/m² | ≥ {b.target_dose:.1f} |",
         f"| Peak impact, nearest surface | {r.bars[0].peak_impact_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | – |",
-        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | ≥ {b.target_impact:.4f} |",
+        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | {(f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required")} |",
     ]
     if o.impact_cavity_bar is not None:
-        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | ≥ {b.target_impact:.4f} |")
+        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | {(f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required")} |")
         lines.append(f"| Cavity bars tilt | {o.cavity_tilt_deg:g}° | – | reach every wall |")
     energy = min(f.energy_kj_per_m2 for f in r.faces)
     lines.append(f"| Jet energy per face | {energy:.1f} kJ/m² | {b.manual.energy_kj_per_m2:.1f} kJ/m² | "
