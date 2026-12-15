@@ -310,6 +310,18 @@ take to the supplier**, with the other options it considered. The chosen layout
 is also written as a station file so it can be fine-tuned bar by bar. In the
 browser, use the **Rinse designer** tab.
 
+### Pump catalog: real models for the duty point
+
+`hydrokit.catalogs.altamira_tx` holds the 167 models of the Altamira Serie TX
+vertical multistage pumps (T0.6X to T41X, 12–3000 L/min, up to about 24 bar,
+0.5–100 HP), read from the manufacturer's public datasheet: head at the
+best-efficiency flow and shut-off pressure of every model, from which each
+curve is rebuilt. The rinse designer and the pump-sizing mode list the models
+whose curve passes above the duty point, smallest motor first, and where each
+will really run with fixed nozzles (always a bit above the duty: trim with a
+variable-speed drive or a bypass). When no model reaches the duty, the report
+says a plunger pump is needed. Confirm the choice with the manufacturer.
+
 ### Size the pump: flow and pressure to ask for
 
 When the pump is not chosen yet, set the pressure you want at the nozzles and
