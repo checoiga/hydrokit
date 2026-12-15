@@ -216,7 +216,10 @@ def evaluate(st: Station) -> StationResult:
 
     hyd = power.hydraulic_power_kw(point.flow_lpm, point.pump_pressure_bar)
     shaft = power.shaft_power_kw(point.flow_lpm, point.pump_pressure_bar, st.pump_efficiency)
-    motor = power.select_motor_hp(shaft) if shaft > 0 else 0.0
+    try:
+        motor = power.select_motor_hp(shaft) if shaft > 0 else 0.0
+    except ValueError:  # beyond the standard motor table
+        motor = math.inf
 
     heat_once = heat_recirc = None
     if st.heating_target_c is not None:

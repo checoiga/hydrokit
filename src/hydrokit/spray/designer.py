@@ -1,0 +1,549 @@
+"""Design a conveyor rinse from a short brief.
+
+Give the height to clean, the conveyor speed, the nearest and farthest
+distance from the bars to the part surface and how the job is done by hand
+today. The designer chooses the flat-fan nozzle (angle and size), the number
+of nozzles per bar, the angle of every bar, the bar and supply pipe sizes and
+the flow and pressure to ask the pump supplier for.
+
+Design rules (all can be changed in the brief):
+
+* Water dose per face (L/m²) at least the manual dose × dose_factor. The
+  manual dose is lance flow × seconds per part / area rinsed.
+* Nozzle spacing is set at the NEAREST distance, where the fans are
+  narrowest, so the pattern still overlaps there (30 % by default). Farther
+  surfaces get more overlap.
+* Peak impact at the FARTHEST distance (and at the worst point of a cavity)
+  must be at least what the hand lance gives (and min_impact_bar, if set).
+  When a soak in degreaser does the cleaning, the rinse needs water and reach
+  more than force.
+* Flat fans run from 3 bar up; rotary nozzles from 10 bar, below which they
+  may not spin.
+* Jet energy (kJ/m²) is shown next to the manual value; it becomes a rule
+  only if energy_factor is set.
+* Among the layouts that pass, the one with the least hydraulic power wins;
+  ties go to fewer nozzles. Alternatives for each fan angle are listed.
+* With a cavity, bars are added tilted along travel and along the bar; the
+  smallest tilt that reaches every wall and the bottom is used.
+"""
+
+from __future__ import annotations
+
+import math
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..hydraulics import pumps
+from ..hydraulics.pipes import Pipe
+from ..units import gpm_to_lpm
+from . import cavity as cav_mod
+from . import coverage, impact, nozzles, station
+from .manifold import PIPE_ID_MM
+
+# Sizes commonly stocked for pressure-washer flat fans (US gal/min at 4000 psi).
+STOCK_SIZES = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 15.0]
+FAN_ANGLES = [15, 25, 40, 65]
+PRESSURES_BAR = [4, 5, 7, 10, 12, 15, 18, 20, 25, 30, 40, 50, 70, 100]
+CAVITY_TILTS = [20, 25, 30, 35, 40, 45, 50]
+
+
+@dataclass
+class Brief:
+    height_m: float  # height of the part (or pallet) to rinse
+    conveyor_speed_m_min: float
+    distance_min_m: float  # bar to the nearest surface of the part
+    distance_max_m: float  # bar to the farthest surface that must be rinsed
+    manual: station.ManualReference
+    sides: int = 1  # 1 = one face, 2 = both faces (bars on each side)
+    name: str = "rinse design"
+    pitch_m: float | None = None
+    cavity: cav_mod.Cavity | None = None
+    dose_factor: float = 1.0
+    min_impact_bar: float = 0.0  # raise it if the soil needs force; the lance value is the floor
+    overlap: float = 0.3
+    max_pump_bar: float = 25.0  # 25 bar keeps it within multistage centrifugal pumps
+    nozzle_pressure_bar: float | None = None  # fix it, or let the designer choose
+    fan_angles: list[int] = field(default_factory=lambda: list(FAN_ANGLES))
+    min_size: float = 1.5  # smaller orifices clog with recirculated rinse water
+    rotary: bool = True  # also consider rotary (turbo) nozzles
+    oscillation_stroke_m: float = 0.25  # also try oscillating bars with this stroke; 0 = fixed only
+    energy_factor: float = 0.0  # jet energy ≥ manual × this; 0 = not a rule (soak + chemistry do the work)
+    max_strokes_per_min: float = 30.0  # oscillating drive limit
+    oscillation_penalty: float = 1.3  # moving parts: an oscillating option must save > 1/1.3 of the power
+    supply_length_m: float = 5.0
+    supply_fittings_k: float = 5.0
+    supply_material: str = "stainless"
+    static_bar: float = 0.0
+    margin: float = 0.10
+    pump_efficiency: float = 0.6
+    schedule: str = "40"
+    max_part_temperature_c: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.height_m <= 0 or self.conveyor_speed_m_min <= 0:
+            raise ValueError("Height and conveyor speed must be positive")
+        if not 0 < self.distance_min_m <= self.distance_max_m:
+            raise ValueError("Need 0 < nearest distance ≤ farthest distance")
+        if self.sides not in (1, 2):
+            raise ValueError("sides must be 1 or 2")
+        if self.dose_factor <= 0:
+            raise ValueError("dose_factor must be positive")
+
+    @property
+    def target_dose(self) -> float:
+        return self.manual.dose_l_per_m2 * self.dose_factor
+
+    @property
+    def target_impact(self) -> float:
+        return max(self.min_impact_bar, self.manual.peak_impact_bar)
+
+
+@dataclass
+class Option:
+    family: str  # "25" = 25° flat fan, "turbo:20" = rotary nozzle with a 20° cone
+    size: float
+    pressure_bar: float
+    cavity_tilt_deg: float | None
+    result: station.StationResult
+    impact_far_bar: float
+    impact_cavity_bar: float | None
+    dose: float
+    passes: bool
+    reasons: list[str]
+    oscillating: bool = False
+    strokes_per_min: float = 0.0  # needed so every point is swept before the part moves on
+
+    @property
+    def code(self) -> str:
+        if self.family.startswith("turbo"):
+            return f"turbo {round(self.size * 10):03d}"
+        return f"{int(self.family):02d}{round(self.size * 10):03d}"
+
+    @property
+    def spec(self) -> str:
+        """Nozzle as written in a station file."""
+        if self.family.startswith("turbo"):
+            return f"turbo:{round(self.size * 10):03d}:{self.family.split(':')[1]}"
+        return f"hp:{self.code}"
+
+    @property
+    def label(self) -> str:
+        return _family_name(self.family) + (", oscillating bars" if self.oscillating else "")
+
+    @property
+    def score(self) -> tuple[float, int]:
+        return (self.result.hydraulic_kw * (self.penalty if self.oscillating else 1.0), self.nozzle_count)
+
+    penalty: float = 1.3
+
+    @property
+    def nozzle_count(self) -> int:
+        return sum(b.layout.nozzle_count for b in self.result.bars)
+
+
+@dataclass
+class Design:
+    brief: Brief
+    best: Option | None
+    options: list[Option]  # best option for each fan angle
+    supply: Pipe | None
+    notes: list[str]
+
+
+def _faces(brief: Brief) -> list[str]:
+    return ["side A", "side B"] if brief.sides == 2 else ["front"]
+
+
+def _bar_plan(brief: Brief, tilt: float | None) -> list[tuple[str, float, float]]:
+    """(label, tilt along travel, tilt along the bar) for one face."""
+    if tilt is None:
+        return [("first rinse, 30° against travel", -30.0, 0.0), ("final rinse, straight", 0.0, 0.0)]
+    t = float(tilt)
+    return [
+        ("straight", 0.0, 0.0),
+        (f"{t:g}° against travel", -t, 0.0),
+        (f"{t:g}° with travel", t, 0.0),
+        (f"{t:g}° toward bar end A", 0.0, -t),
+        (f"{t:g}° toward bar end B", 0.0, t),
+    ]
+
+
+def _osc_count(brief: Brief) -> int:
+    """Nozzles per oscillating bar: spacing no more than the stroke."""
+    return max(1, math.ceil(brief.height_m / brief.oscillation_stroke_m))
+
+
+def _station(brief: Brief, nz: nozzles.Nozzle, p: float, tilt: float | None,
+             distance: float, supply: Pipe | None, with_cavity: bool,
+             oscillating: bool = False) -> station.Station:
+    bars = []
+    for face in _faces(brief):
+        for label, t, ct in _bar_plan(brief, tilt):
+            bars.append(station.Bar(
+                label=f"{face}: {label}" if brief.sides == 2 else label,
+                face=face, nozzle=nz, distance_m=distance, tilt_deg=t,
+                cross_tilt_deg=ct, overlap=brief.overlap, schedule=brief.schedule,
+                oscillating=oscillating, count=_osc_count(brief) if oscillating else None,
+            ))
+    return station.Station(
+        name=brief.name,
+        coverage_m=brief.height_m,
+        conveyor_speed_m_min=brief.conveyor_speed_m_min,
+        bars=bars,
+        pump=pumps.DutyRequest(p, brief.margin),
+        pump_efficiency=brief.pump_efficiency,
+        pipe=supply,
+        static_bar=brief.static_bar,
+        pitch_m=brief.pitch_m,
+        manual=brief.manual,
+        cavity=brief.cavity if with_cavity else None,
+        max_part_temperature_c=brief.max_part_temperature_c,
+    )
+
+
+def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
+    """Smallest tilt that reaches every cavity surface, at both distances."""
+    if brief.cavity is None:
+        return None, []
+    nz = nozzles.pressure_washer(f"{fan:02d}030")
+    limit = brief.cavity.max_tilt_full_wall_deg + 5.0
+    for t in CAVITY_TILTS:
+        if t > limit:
+            break
+        ok = True
+        for d in (brief.distance_min_m, brief.distance_max_m):
+            st = _station(brief, nz, 10.0, t, d, None, True)
+            if any(s.coverage < 0.95 for s in station._cavity(st, 10.0)):
+                ok = False
+                break
+        if ok:
+            return float(t), []
+    t = float(min(CAVITY_TILTS, key=lambda x: abs(x - brief.cavity.max_tilt_full_wall_deg)))
+    return t, [f"With {fan}° fans no tilt reaches every cavity surface; {t:g}° gets closest. "
+               "Consider oscillating bars or a closer stand-off."]
+
+
+def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pipe:
+    """Smallest pipe on the schedule with velocity ≤ max_velocity."""
+    for nominal, d in PIPE_ID_MM[brief.schedule].items():
+        if d < 12.0:
+            continue
+        pipe = Pipe(brief.supply_length_m, d, brief.supply_material, brief.supply_fittings_k)
+        if pipe.velocity(flow_lpm) <= max_velocity:
+            pipe.notes.append(nominal)
+            return pipe
+    d = list(PIPE_ID_MM[brief.schedule].values())[-1]
+    return Pipe(brief.supply_length_m, d, brief.supply_material, brief.supply_fittings_k)
+
+
+def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
+            osc: bool = False) -> Option:
+    nz = _nozzle(fam, size)
+    st = _station(brief, nz, p, tilt, brief.distance_min_m, None, False, osc)
+    q = sum(b.flow_lpm for b in station.evaluate(st).bars)
+    st.pipe = supply_pipe(brief, q * (1 + brief.margin))
+    r = station.evaluate(st)
+    far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
+    cav_imp = None
+    if brief.cavity is not None:
+        path = brief.distance_max_m + brief.cavity.depth_m
+        if tilt:
+            path = brief.distance_max_m / math.cos(math.radians(tilt)) + brief.cavity.depth_m
+        cav_imp = impact.peak_impact_bar(nz, p, path)
+    dose = min(f.dose_l_per_m2 for f in r.faces)
+    reasons = []
+    if dose < brief.target_dose * 0.999:
+        reasons.append(f"dose {dose:.1f} < {brief.target_dose:.1f} L/m²")
+    if far < brief.target_impact:
+        reasons.append(f"impact at farthest point {far:.4f} < {brief.target_impact:.4f} bar")
+    if cav_imp is not None and cav_imp < brief.target_impact:
+        reasons.append(f"impact at cavity bottom {cav_imp:.4f} < {brief.target_impact:.4f} bar")
+    energy = min(f.energy_kj_per_m2 for f in r.faces)
+    if brief.energy_factor and energy < brief.manual.energy_kj_per_m2 * brief.energy_factor:
+        reasons.append(f"jet energy {energy:.1f} < {brief.manual.energy_kj_per_m2 * brief.energy_factor:.1f} kJ/m²")
+    if r.point.pump_pressure_bar * (1 + brief.margin) > brief.max_pump_bar:
+        reasons.append(f"pump pressure above {brief.max_pump_bar:g} bar")
+    strokes = 0.0
+    if osc:
+        # One stroke while the part travels one footprint width (fan turned along travel).
+        width = coverage.spray_width(brief.distance_min_m, nz.spray_angle_deg)
+        strokes = brief.conveyor_speed_m_min / width
+        if strokes > brief.max_strokes_per_min:
+            reasons.append(f"needs {strokes:.0f} strokes/min > {brief.max_strokes_per_min:g}")
+    for br in r.bars:
+        if br.pipe and br.pipe.flow_variation > 0.05:
+            reasons.append("uneven flow along a bar")
+            break
+    opt = Option(fam, size, p, tilt, r, far, cav_imp, dose, not reasons, reasons, osc, strokes)
+    opt.penalty = brief.oscillation_penalty
+    return opt
+
+
+def _nozzle(family: str, size: float) -> nozzles.Nozzle:
+    if family.startswith("turbo"):
+        return nozzles.rotary(f"{round(size * 10):03d}", float(family.split(":")[1]))
+    return nozzles.pressure_washer(f"{int(family):02d}{round(size * 10):03d}")
+
+
+def design(brief: Brief) -> Design:
+    notes: list[str] = []
+    pressures = [brief.nozzle_pressure_bar] if brief.nozzle_pressure_bar else [
+        p for p in PRESSURES_BAR if p <= brief.max_pump_bar
+    ]
+    sizes = [s for s in STOCK_SIZES if s >= brief.min_size]
+    families = [str(a) for a in brief.fan_angles] + (["turbo:20"] if brief.rotary else [])
+    area_rate = brief.conveyor_speed_m_min * brief.height_m  # m²/min per face
+    options: list[Option] = []
+    for fam in families:
+        spread = 20 if fam.startswith("turbo") else int(fam)
+        tilt, n = _cavity_tilt(brief, spread)
+        notes += [x.replace(f"{spread}° fans", _family_name(fam)) for x in n]
+        modes = [False] + ([True] if brief.oscillation_stroke_m > 0 else [])
+        for osc in modes:
+            probe = station.evaluate(_station(brief, _nozzle(fam, 3.0), 10.0, tilt,
+                                              brief.distance_min_m, None, False, osc))
+            per_face = max(sum(b.layout.nozzle_count for b in probe.bars if b.bar.face == f)
+                           for f in _faces(brief))
+            total = sum(b.layout.nozzle_count for b in probe.bars)
+            cav_path = None
+            if brief.cavity is not None:
+                cav_path = brief.distance_max_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
+            p_min = 10.0 if fam.startswith("turbo") else 3.0
+            screened = []
+            for p in [x for x in pressures if x >= p_min] or pressures:
+                for size in sizes:
+                    nz = _nozzle(fam, size)
+                    q = nz.flow(p)
+                    dose = per_face * q / area_rate
+                    far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
+                    cav = impact.peak_impact_bar(nz, p, cav_path) if cav_path else None
+                    ok = (dose >= brief.target_dose * 0.999 and far >= brief.target_impact
+                          and (cav is None or cav >= brief.target_impact))
+                    screened.append((not ok, q * total * p, total, p, size))
+            screened.sort()
+            chosen: Option | None = None
+            for bad, _, _, p, size in screened[:12]:
+                if bad:
+                    break
+                opt = _option(brief, fam, size, p, tilt, osc)
+                if opt.passes:
+                    chosen = opt
+                    break
+            if chosen is None:
+                # Nothing passes: show how close this family gets (hardest hit that still meets the dose).
+                top = max(x for x in pressures)
+                nz_q = {size: _nozzle(fam, size).flow(top) for size in sizes}
+                size = next((sz for sz in sizes if per_face * nz_q[sz] / area_rate >= brief.target_dose * 0.999),
+                            sizes[-1])
+                chosen = _option(brief, fam, size, top, tilt, osc)
+            options.append(chosen)
+    passing = [o for o in options if o.passes]
+    best = min(passing, key=lambda o: o.score, default=None)
+    if best is None:
+        notes.append("No layout meets every rule. Look at the reasons in the options table: "
+                     "move the bars closer, allow a higher pump pressure or lower the impact target.")
+    return Design(brief, best, options, best.result.station.pipe if best else None, notes)
+
+
+def _family_name(fam: str) -> str:
+    return f"rotary {fam.split(':')[1]}° nozzles" if fam.startswith("turbo") else f"{fam}° flat fans"
+
+
+# ---- input -------------------------------------------------------------------
+
+
+def from_dict(cfg: dict) -> Brief:
+    part = cfg["part"]
+    bars = cfg.get("bars", {})
+    rules = cfg.get("rules", {})
+    pump = cfg.get("pump", {})
+    supply = cfg.get("supply_pipe", {})
+    kw = dict(
+        height_m=float(part["height_m"]),
+        conveyor_speed_m_min=float(part["conveyor_speed_m_min"]),
+        distance_min_m=float(bars["distance_min_m"]),
+        distance_max_m=float(bars["distance_max_m"]),
+        manual=station.ManualReference(**cfg["manual_reference"]),
+        sides=int(bars.get("sides", 1)),
+        name=cfg.get("name", "rinse design"),
+        pitch_m=part.get("pitch_m"),
+        cavity=cav_mod.Cavity(**cfg["cavity"]) if cfg.get("cavity") else None,
+        max_part_temperature_c=part.get("max_temperature_c"),
+    )
+    if "rotary" in rules:
+        kw["rotary"] = bool(rules["rotary"])
+    for key in ("dose_factor", "min_impact_bar", "overlap", "min_size", "energy_factor",
+                "oscillation_stroke_m", "max_strokes_per_min"):
+        if key in rules:
+            kw[key] = float(rules[key])
+    if "fan_angles" in rules:
+        kw["fan_angles"] = [int(a) for a in rules["fan_angles"]]
+    for src, dst in (("max_pressure_bar", "max_pump_bar"), ("nozzle_pressure_bar", "nozzle_pressure_bar"),
+                     ("margin", "margin"), ("efficiency", "pump_efficiency"), ("static_bar", "static_bar")):
+        if pump.get(src) not in (None, ""):
+            kw[dst] = float(pump[src])
+    if "length_m" in supply:
+        kw["supply_length_m"] = float(supply["length_m"])
+    if "fittings_k" in supply:
+        kw["supply_fittings_k"] = float(supply["fittings_k"])
+    if "material" in supply:
+        kw["supply_material"] = supply["material"]
+    if "schedule" in bars:
+        kw["schedule"] = str(bars["schedule"])
+    return Brief(**kw)
+
+
+def load(path: str | Path) -> Brief:
+    with open(path, "rb") as fh:
+        return from_dict(tomllib.load(fh))
+
+
+# ---- output ------------------------------------------------------------------
+
+
+def _pipe_name(d_mm: float, schedule: str) -> str:
+    for nominal, d in PIPE_ID_MM[schedule].items():
+        if abs(d - d_mm) < 0.05:
+            return f'{nominal} sch {schedule}'
+    return f"{d_mm:g} mm ID"
+
+
+def render(d: Design) -> str:
+    b = d.brief
+    lines = [f"# {b.name}", ""]
+    lines += [
+        "## Brief",
+        f"- Height to rinse: {b.height_m:g} m, conveyor {b.conveyor_speed_m_min:g} m/min, "
+        f"{'both sides' if b.sides == 2 else 'one side'}",
+        f"- Bars {b.distance_min_m * 100:g} cm from the nearest surface, "
+        f"{b.distance_max_m * 100:g} cm from the farthest",
+        f"- By hand: {b.manual.flow_lpm:g} L/min at {b.manual.pressure_bar:g} bar, "
+        f"{b.manual.spray_angle_deg:g}° tip at {b.manual.distance_m:g} m, "
+        f"{b.manual.seconds_per_part:g} s for {b.manual.area_m2:g} m² → "
+        f"{b.manual.dose_l_per_m2:.1f} L/m², peak impact {b.manual.peak_impact_bar:.4f} bar",
+        f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face, impact ≥ {b.target_impact:.4f} bar "
+        "at the farthest surface" + (", every cavity surface reached" if b.cavity else ""),
+        "",
+    ]
+    o = d.best
+    if o is None:
+        lines += ["## No layout found", ""] + [f"- {n}" for n in d.notes] + [""]
+        lines += _options_table(d)
+        return "\n".join(lines).rstrip() + "\n"
+    r = o.result
+    m = b.margin
+    lines += [
+        "## What to buy and how to mount it",
+        f"- **Nozzle: {_family_name(o.family)[:-1]}, size {o.size:g} → code {o.code}** "
+        f"(×{o.nozzle_count}), {r.bars[0].flow_per_nozzle_lpm:.2f} L/min each at {o.pressure_bar:g} bar",
+        f"- **Bars: {len(r.bars)} {'oscillating' if o.oscillating else 'fixed'}**, "
+        f"{r.bars[0].layout.nozzle_count} nozzles each, mounted {b.distance_min_m * 100:g} cm from the nearest surface",
+        f"- **Pump: {r.point.flow_lpm * (1 + m):.1f} L/min at {r.point.pump_pressure_bar * (1 + m):.1f} bar** "
+        f"({r.point.flow_lpm * (1 + m) / 3.78541:.1f} gpm, {r.point.pump_pressure_bar * (1 + m) * 14.5038:.0f} psi, "
+        f"{r.point.pump_pressure_bar * (1 + m) * 10.2:.0f} m) – includes {m:.0%} margin; "
+        f"{pumps.suggest_pump_type(r.point.pump_pressure_bar * (1 + m))}, motor ≈ "
+        f"{station.power.select_motor_hp(r.shaft_kw * (1 + m) ** 2):g} HP",
+        f"- Supply pipe pump → bars: {_pipe_name(d.supply.diameter_mm, b.schedule)}, "
+        f"{d.supply.velocity(r.point.flow_lpm):.1f} m/s, loss {r.point.pipe_loss_bar:.2f} bar "
+        f"over {b.supply_length_m:g} m",
+        "",
+        "| Bar | Face | Angle along travel | Angle along bar | Nozzles | Spacing | Bar length | Bar pipe |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for br in r.bars:
+        bar = br.bar
+        lines.append(
+            f"| {bar.label} | {bar.face} | {bar.tilt_deg:+g}° | {bar.cross_tilt_deg:+g}° | "
+            f"{br.layout.nozzle_count} | {br.layout.spacing_m * 100:.1f} cm | {br.bar_length_m * 100:.0f} cm | "
+            f"{_pipe_name(br.pipe.diameter_mm, bar.schedule) if br.pipe else '–'} |"
+        )
+    if o.oscillating:
+        lines += ["", f"Bars oscillate along their length: stroke ≥ "
+                  f"{max(br.layout.spacing_m for br in r.bars) * 100:.0f} cm (one nozzle spacing), "
+                  f"≥ {math.ceil(o.strokes_per_min)} strokes/min."
+                  + ("" if o.family.startswith("turbo") else " Turn the fans so they lie along travel.")]
+    lines += [
+        "",
+        ("" if o.oscillating or o.family.startswith("turbo") else
+         "Turn flat fans about 10° about the bar axis so neighbouring fans do not collide. ")
+        + "\"Against travel\" points the jet toward the incoming part; \"toward bar end\" tilts it along the bar.",
+        "",
+        "## Checks",
+        "| Check | Automatic | By hand | Target |",
+        "|---|---|---|---|",
+        f"| Water dose per face | {o.dose:.1f} L/m² | {b.manual.dose_l_per_m2:.1f} L/m² | ≥ {b.target_dose:.1f} |",
+        f"| Peak impact, nearest surface | {r.bars[0].peak_impact_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | – |",
+        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | ≥ {b.target_impact:.4f} |",
+    ]
+    if o.impact_cavity_bar is not None:
+        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | ≥ {b.target_impact:.4f} |")
+        lines.append(f"| Cavity bars tilt | {o.cavity_tilt_deg:g}° | – | reach every wall |")
+    energy = min(f.energy_kj_per_m2 for f in r.faces)
+    lines.append(f"| Jet energy per face | {energy:.1f} kJ/m² | {b.manual.energy_kj_per_m2:.1f} kJ/m² | "
+                 + (f"≥ {b.manual.energy_kj_per_m2 * b.energy_factor:.1f} |" if b.energy_factor else "not required |"))
+    worst_var = max((br.pipe.flow_variation for br in r.bars if br.pipe), default=0.0)
+    lines.append(f"| Flow difference along a bar | {worst_var:.1%} | – | ≤ 5 % |")
+    lines.append("")
+    lines += _options_table(d)
+    if d.notes:
+        lines += ["## Notes", ""] + [f"- {n}" for n in d.notes] + [""]
+    lines += ["## Station file", "",
+              "The chosen layout as a station file. Paste it into a .toml and run "
+              "`hydrokit spray station` (or load it in the Spray rinse tab) to fine-tune bar by bar.", "",
+              "```toml", station_toml(d).rstrip(), "```", ""]
+    lines += ["---", "", "Full station check of the chosen layout:", ""]
+    full = station.report(station.evaluate(_station(b, o.result.bars[0].bar.nozzle, o.pressure_bar,
+                                                    o.cavity_tilt_deg, b.distance_min_m, d.supply, True,
+                                                    o.oscillating)))
+    lines += ["#" + ln if ln.startswith("#") else ln for ln in full.splitlines()[1:]]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _options_table(d: Design) -> list[str]:
+    m = d.brief.margin
+    lines = [
+        "## Options considered (best of each nozzle type)",
+        "| Nozzle type | Code | Nozzles | Nozzle pressure | Pump flow | Pump pressure | Power | Result |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for o in d.options:
+        r = o.result
+        lines.append(
+            f"| {o.label} | {o.code} | {o.nozzle_count} | {o.pressure_bar:g} bar | "
+            f"{r.point.flow_lpm * (1 + m):.0f} L/min | {r.point.pump_pressure_bar * (1 + m):.1f} bar | "
+            f"{r.hydraulic_kw:.2f} kW | "
+            + ("**chosen**" if o is d.best else ("ok" if o.passes else "; ".join(o.reasons))) + " |"
+        )
+    return lines + [""]
+
+
+def station_toml(d: Design) -> str:
+    """The chosen layout as a station file, to fine-tune with `hydrokit spray station`."""
+    if d.best is None:
+        return ""
+    b, o = d.brief, d.best
+    out = [f'name = "{b.name}"', "", "[part]", f"coverage_m = {b.height_m:g}",
+           f"conveyor_speed_m_min = {b.conveyor_speed_m_min:g}"]
+    if b.pitch_m:
+        out.append(f"pitch_m = {b.pitch_m:g}")
+    m = b.manual
+    out += ["", "[manual_reference]", f"pressure_bar = {m.pressure_bar:g}", f"flow_lpm = {m.flow_lpm:g}",
+            f"seconds_per_part = {m.seconds_per_part:g}", f"area_m2 = {m.area_m2:g}",
+            f"spray_angle_deg = {m.spray_angle_deg:g}", f"distance_m = {m.distance_m:g}"]
+    for br in o.result.bars:
+        bar = br.bar
+        out += ["", "[[bars]]", f'label = "{bar.label}"', f'face = "{bar.face}"', f'nozzle = "{o.spec}"',
+                f"distance_m = {bar.distance_m:g}", f"tilt_deg = {bar.tilt_deg:g}",
+                f"cross_tilt_deg = {bar.cross_tilt_deg:g}", f"count = {br.layout.nozzle_count}"]
+        if bar.oscillating:
+            out.append("oscillating = true")
+    out += ["", "[pump]", 'kind = "design"', f"nozzle_pressure_bar = {o.pressure_bar:g}",
+            f"margin = {b.margin:g}", f"efficiency = {b.pump_efficiency:g}"]
+    if b.static_bar:
+        out.append(f"static_bar = {b.static_bar:g}")
+    out += ["", "[pipe]", f"length_m = {b.supply_length_m:g}", f"diameter_mm = {d.supply.diameter_mm:g}",
+            f'material = "{b.supply_material}"', f"fittings_k = {b.supply_fittings_k:g}"]
+    if b.cavity:
+        out += ["", "[cavity]", f"width_m = {b.cavity.width_m:g}", f"depth_m = {b.cavity.depth_m:g}"]
+    return "\n".join(out) + "\n"
