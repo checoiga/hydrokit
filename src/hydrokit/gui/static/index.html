@@ -292,7 +292,7 @@ const MODULES = {
     sections: [
       { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "Rinse station" }] },
       { title: "Part and conveyor", fields: [
-        { k: "part.coverage_m", l: "Height to cover", t: "num", u: "m", d: 1.0, min: 0.01 },
+        { k: "part.coverage_m", l: "Part height to cover", t: "num", u: "m", d: 1.0, min: 0.01, h: "Sets the bar length and the number of nozzles" },
         { k: "part.conveyor_speed_m_min", l: "Conveyor speed", t: "num", u: "m/min", d: 1.5, min: 0.01 },
         { k: "part.pitch_m", l: "Distance between parts", t: "num", u: "m", opt: true },
         { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
@@ -306,6 +306,9 @@ const MODULES = {
         { k: "count", l: "Nozzles", t: "int", opt: true, h: "Empty = enough for the overlap" },
         { k: "overlap", l: "Overlap", t: "pct", d: 0.3 },
         { k: "oscillating", l: "Oscillating bar", t: "bool", d: false },
+        { k: "feed", l: "Bar fed at", t: "select", o: [["end", "one end"], ["center", "the centre"]], d: "end" },
+        { k: "schedule", l: "Bar pipe schedule", t: "select", o: [["40", "schedule 40"], ["80", "schedule 80 (thicker wall)"]], d: "40" },
+        { k: "bar_diameter_mm", l: "Bar inside diameter", t: "num", u: "mm", opt: true, h: "Empty = choose the size; give one to check it" },
       ]},
       { title: "Pump", fields: [
         { k: "pump.kind", l: "Type", t: "select", o: [["plunger", "plunger (positive displacement)"], ["curve", "centrifugal (curve)"]], d: "plunger" },
