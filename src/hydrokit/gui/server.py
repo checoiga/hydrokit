@@ -176,7 +176,8 @@ def calc_rinse(cfg: dict) -> dict:
         _card("Dose vs by hand", f"{o.dose:.1f} vs {d.brief.manual.dose_l_per_m2:.1f} L/m²"),
         _card("Jet force vs hand lance",
               f"{(o.impact_far_bar / d.brief.manual.peak_impact_bar - 1) * 100:+.0f} % "
-              f"(asked +{d.brief.impact_safety_pct:g} %)"
+              f"(min +{d.brief.impact_safety_pct:g} %"
+              + (f", max +{d.brief.impact_max_pct:g} %)" if d.brief.impact_max_pct else ")")
               if d.brief.manual.peak_impact_bar > 0 else "–"),
     ]
     if o.cavity_tilt_deg is not None:
