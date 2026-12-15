@@ -43,7 +43,7 @@ import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from ..catalogs import altamira_tx, comet
+from ..catalogs import altamira_tx, choose, comet
 from ..hydraulics import pumps
 from ..hydraulics.pipes import Pipe
 from ..units import gpm_to_lpm
@@ -77,6 +77,7 @@ class Brief:
     dose_factor: float = 1.0
     min_impact_bar: float = 0.0  # force needed at the farthest surface, if the soil needs it
     impact_factor: float = 1.0  # impact ≥ this × the hand lance peak (use the lance's real tip); 0 = not a rule
+    impact_safety_pct: float = 0.0  # extra force over the lance, in %: 10 = nozzles hit 10 % harder
     min_nozzle_pressure_bar: float = 10.0  # jet speed matters for thick grease: low-pressure sprays failed in tests
     overlap: float = 0.3
     max_pump_bar: float = 150.0  # 25 bar keeps it within multistage centrifugal pumps; ~150 = pressure-washer class
@@ -102,6 +103,7 @@ class Brief:
     static_bar: float = 0.0
     margin: float = 0.10
     pump_efficiency: float = 0.7  # typical best efficiency of a well-chosen multistage pump
+    pump_type: str = "auto"  # auto, multistage or piston: which catalog pump to buy
     max_overspray: float = 0.10  # share of the spray allowed to miss the part
     air_attenuation_m: float = 3.0  # force lost in air: exp(−distance/λ); calibrate with two field tests
     # second field test with another tip at short range: {"spray_angle_deg", "flow_lpm", "pressure_bar",
@@ -120,6 +122,10 @@ class Brief:
         self.distance_max_m = max(far, self.distance_max_m or 0.0)
         if self.dose_factor <= 0:
             raise ValueError("dose_factor must be positive")
+        if self.pump_type not in choose.PUMP_TYPES:
+            raise ValueError(f"pump_type must be one of {choose.PUMP_TYPES}")
+        if not 0 <= self.impact_safety_pct <= 300:
+            raise ValueError("impact_safety_pct must be between 0 and 300 %")
         if not 0 <= self.max_overspray < 1:
             raise ValueError("max_overspray must be in [0, 1)")
         if self.sides not in (1, 2):
@@ -148,7 +154,8 @@ class Brief:
 
     @property
     def target_impact(self) -> float:
-        return max(self.min_impact_bar, self.manual.peak_impact_bar * self.impact_factor)
+        return max(self.min_impact_bar,
+                   self.manual.peak_impact_bar * self.impact_factor * (1 + self.impact_safety_pct / 100))
 
 
 @dataclass
@@ -555,7 +562,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -565,6 +572,8 @@ def from_dict(cfg: dict) -> Brief:
                      ("margin", "margin"), ("efficiency", "pump_efficiency"), ("static_bar", "static_bar")):
         if pump.get(src) not in (None, ""):
             kw[dst] = float(pump[src])
+    if pump.get("pump_type"):
+        kw["pump_type"] = str(pump["pump_type"])
     if "length_m" in supply:
         kw["supply_length_m"] = float(supply["length_m"])
     if "fittings_k" in supply:
@@ -620,7 +629,9 @@ def _render(d: Design) -> str:
         + ("(calibrated from the field tests)" if b.calibrated_from_test else
            "(assumed: calibrate with a second test, another tip at short range)"),
         f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face"
-        + (f", impact ≥ {b.target_impact:.4f} bar at the farthest surface" if b.target_impact > 0 else
+        + (f", impact ≥ {b.target_impact:.4f} bar at the farthest surface"
+           + (f" (lance × {b.impact_factor:g} + {b.impact_safety_pct:g} % safety margin)"
+              if b.impact_safety_pct and b.impact_factor else "") if b.target_impact > 0 else
            " (impact shown, not a rule)") + (", every cavity surface reached" if b.cavity else ""),
         "",
     ]
@@ -703,6 +714,7 @@ def _render(d: Design) -> str:
     worst_var = max((br.pipe.flow_variation for br in r.bars if br.pipe), default=0.0)
     lines.append(f"| Flow difference along a bar | {worst_var:.1%} | – | ≤ 5 % |")
     lines.append("")
+    lines += choose.render(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m), b.pump_type)
     lines += altamira_tx.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m),
                                           o.pressure_bar)
     lines += comet.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m))
