@@ -25,7 +25,8 @@ def test_example_meets_every_rule():
     assert o is not None and o.passes
     b = d.brief
     # Dose per face from first principles: nozzles on a face × flow / area rate.
-    per_face = sum(br.layout.nozzle_count for br in o.result.bars if br.bar.face == "side A")
+    face = o.result.bars[0].bar.face
+    per_face = sum(br.layout.nozzle_count for br in o.result.bars if br.bar.face == face)
     q = o.result.bars[0].flow_per_nozzle_lpm
     assert o.dose == pytest.approx(per_face * q / (b.conveyor_speed_m_min * b.height_m), rel=1e-6)
     assert o.dose >= b.target_dose
@@ -44,7 +45,7 @@ def test_chosen_is_cheapest_passing_option():
 
 
 def test_fixed_spacing_set_at_nearest_distance():
-    d = designer.design(_brief(oscillation_stroke_m=0, rotary=False, fan_angles=[40]))
+    d = designer.design(_brief(oscillation_stroke_m=0, rotary=False, fan_angles=[40], nozzle_line="qc"))
     bar = next(b for b in d.best.result.bars if b.bar.tilt_deg == 0)
     width = 2 * 0.15 * math.tan(math.radians(20))
     assert bar.layout.footprint_width_m == pytest.approx(width)
@@ -64,8 +65,8 @@ def test_oscillation_rule_blocks_fast_strokes():
 
 
 def test_higher_dose_factor_needs_more_water():
-    a = designer.design(_brief(sides=1, dose_factor=1.0))
-    b = designer.design(_brief(sides=1, dose_factor=10.0))
+    a = designer.design(_brief(sides=1, dose_factor=1.0, nozzle_line="qc"))
+    b = designer.design(_brief(sides=1, dose_factor=10.0, nozzle_line="qc"))
     assert b.best.result.point.flow_lpm > a.best.result.point.flow_lpm
     assert b.best.dose >= 10 * a.brief.manual.dose_l_per_m2
 
@@ -85,7 +86,7 @@ def test_bad_brief_is_rejected():
 
 
 def test_conventional_tips_only():
-    d = designer.design(_brief(nozzle_types="flat"))
+    d = designer.design(_brief(nozzle_types="flat", nozzle_line="qc"))
     assert d.best is not None
     assert not d.best.family.startswith("turbo")
     assert all(not o.family.startswith("turbo") for o in d.options)
@@ -155,7 +156,9 @@ def test_bar_limit_is_respected():
 
 
 def test_narrow_fans_fail_pocket_with_two_bars_per_side():
-    d = designer.design(designer.load(EXAMPLE))
+    import dataclasses
+
+    d = designer.design(dataclasses.replace(designer.load(EXAMPLE), sides=2, nozzle_line="qc"))
     yellow = next(o for o in d.options if o.family == "15")
     assert any("pocket not fully reached" in r for r in yellow.reasons)
 
@@ -166,3 +169,22 @@ def test_diagram_is_an_svg_with_every_bar():
     assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
     assert svg.count('r="7"') == len(d.best.result.bars)  # one circle per bar in the top view
     assert "PUMP" in svg
+
+
+def test_spraying_systems_lines_are_offered():
+    d = designer.design(designer.load(EXAMPLE))
+    lines_seen = {designer.nozzle_lines.split(o.family)[0] for o in d.options}
+    assert {"qc", "vj", "meg"} <= lines_seen
+    for o in d.options:
+        lo, hi = designer.nozzle_lines.pressure_range(o.family)
+        assert lo - 1e-9 <= o.pressure_bar <= hi + 1e-9
+        assert o.pressure_bar >= d.brief.min_nozzle_pressure_bar
+
+
+def test_veejet_and_meg_codes_follow_the_catalog():
+    L = designer.nozzle_lines
+    assert L.code("vj:25", 6) == "1/4 H-VV 2506"     # 0.6 gpm at 40 psi
+    assert L.code("vj:65", 10) == "1/4 H-U 6510"     # 1.0 gpm at 40 psi
+    assert L.code("meg:15", 4) == "1/4 MEG 1504"
+    # MEG 04 gives 2.0 gpm at 1000 psi in the catalog table
+    assert L.nozzle("meg:15", 4).flow(68.95) / 3.78541 == pytest.approx(2.0, rel=0.02)
