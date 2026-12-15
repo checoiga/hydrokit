@@ -217,21 +217,21 @@ hydrokit spray impact turbo:030:20 --pressure 15 --distances 10 25 50
 
 All three examples rinse the same made-up plastic part (1 m tall, 30 × 25 cm
 pockets, max 40 °C so no hot water) that a person cleans today with a
-1600 psi (110 bar) electric pressure washer, standing about 2 m away with the
-lance tip about 1.5 m from the part:
+1600 psi (110 bar) electric pressure washer with the lance tip about 2 m from
+the part:
 
 | design | nozzles | nozzle bar | motor HP | energy kJ/m² | peak on face, bar | peak at pocket bottom, bar |
 |---|---|---|---|---|---|---|
 | Plunger pump + 26 high-pressure fans, fixed bars | 26 | 46 | 7.5 | 121 | 0.011 | 0.002 |
 | Multistage centrifugal (RO type) + 16 rotary, oscillating | 16 | 20 | 5 | 54 | 0.84 | 0.15 |
 | Plunger pump + 16 rotary nozzles, oscillating | 16 | 120 | 15 | 321 | 2.29 | 0.37 |
-| *Manual lance, 25° at 1.5 m* | 1 | 110 | — | 52 | 0.003 | — |
+| *Manual lance, 25° at 2 m* | 1 | 110 | — | 52 | 0.0014 | — |
 
 What it shows:
 
 - **Distance beats pressure.** A fan spreads its force over an area that grows
-  with the square of the distance: the same lance hits 100 times harder at
-  15 cm than at 1.5 m. A 110 bar lance held that far delivers only a few
+  with the square of the distance: the same lance hits almost 180 times harder
+  at 15 cm than at 2 m. A 110 bar lance held that far delivers only a few
   thousandths of a bar on the part; the degreaser does most of the work and
   the lance mostly rinses.
 - So matching the lance is about geometry and water, not pressure: nozzles
