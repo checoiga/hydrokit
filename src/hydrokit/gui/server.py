@@ -128,6 +128,12 @@ def calc_spray(cfg: dict) -> dict:
     ]
     if bottom:
         cards.append(_card("Peak at pocket bottom", f"{bottom.peak_impact_bar:.3f} bar"))
+    pipes = [b for b in r.bars if b.pipe is not None]
+    if pipes:
+        widest = max(pipes, key=lambda b: b.pipe.diameter_mm)
+        worst = max(b.pipe.flow_variation for b in pipes)
+        cards.append(_card("Bar pipe", f"{widest.pipe.nominal or widest.pipe.diameter_mm} · {max(b.bar_length_m for b in pipes) * 100:.0f} cm",
+                           "ok" if worst <= 0.05 else "warn"))
     if r.station.manual:
         cards.append(_card("Manual lance peak", f"{r.station.manual.peak_impact_bar:.4f} bar"))
     return {"summary": cards, "warnings": r.warnings, "report": station.report(r)}
