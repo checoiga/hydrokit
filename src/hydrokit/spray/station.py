@@ -431,10 +431,14 @@ def report(r: StationResult) -> str:
             f"at {br.bar.distance_m * 100:.0f} cm, tilt {br.bar.tilt_deg:.0f}°"
             + (f", cross tilt {br.bar.cross_tilt_deg:.0f}°" if br.bar.cross_tilt_deg else "")
             + f", spacing {lay.spacing_m * 100:.1f} cm, footprint {lay.footprint_width_m * 100:.1f} cm, "
-            f"overlap {lay.overlap_fraction:.0%}" + (", oscillating" if br.bar.oscillating else "")
+            + (
+                f"gaps of {(lay.spacing_m - lay.footprint_width_m) * 100:.1f} cm swept by oscillation"
+                if br.bar.oscillating and lay.overlap_fraction < 0
+                else f"overlap {lay.overlap_fraction:.0%}" + (", oscillating" if br.bar.oscillating else "")
+            )
         )
         lines.append(
-            f"  {br.flow_per_nozzle_lpm:.2f} L/min, {br.impact_per_nozzle_n:.1f} N per nozzle, "
+            f"  - {br.flow_per_nozzle_lpm:.2f} L/min, {br.impact_per_nozzle_n:.1f} N per nozzle, "
             f"peak impact {br.peak_impact_bar:.3f} bar on the face"
         )
     lines.append("")
