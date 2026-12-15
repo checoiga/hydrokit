@@ -27,9 +27,11 @@ Design rules (all can be changed in the brief):
   may not spin.
 * Jet energy (kJ/m²) is shown next to the manual value; it becomes a rule
   only if energy_factor is set.
-* Among the layouts that pass, the one with the least power wins (usually
-  medium pressure and more recirculated water), then the least water; set
-  optimise = "water" to reverse that (smaller tips at higher pressure). Alternatives for each nozzle type are listed.
+* Among the layouts that pass, those within 20 % of the least power (or of
+  the least water, with optimise = "water") are kept, and the one with the
+  fewest nozzles wins: simpler to build and to keep clean.
+* No more than max_overspray (10 %) of the water may miss the part: end fans
+  finish at the part edges and jets tilted along the pipe aim inside it. Alternatives for each nozzle type are listed.
 * With a cavity, bars are added tilted along travel and along the bar; the
   smallest tilt that reaches every wall and the bottom is used.
 """
@@ -66,8 +68,8 @@ class Brief:
     height_m: float  # height of the part (or pallet) to rinse
     conveyor_speed_m_min: float
     distance_min_m: float  # bar to the nearest surface of the part
-    distance_max_m: float  # bar to the farthest surface that must be rinsed
     manual: station.ManualReference
+    distance_max_m: float | None = None  # farthest surface; with a pocket: nearest + pocket depth
     sides: int = 1  # 1 = one face, 2 = both faces (bars on each side)
     name: str = "rinse design"
     pitch_m: float | None = None
@@ -99,15 +101,22 @@ class Brief:
     supply_material: str = "stainless"
     static_bar: float = 0.0
     margin: float = 0.10
-    pump_efficiency: float = 0.6
+    pump_efficiency: float = 0.7  # typical best efficiency of a well-chosen multistage pump
+    max_overspray: float = 0.10  # share of the spray allowed to miss the part
     schedule: str = "40"
     max_part_temperature_c: float | None = None
 
     def __post_init__(self) -> None:
         if self.height_m <= 0 or self.conveyor_speed_m_min <= 0:
             raise ValueError("Height and conveyor speed must be positive")
-        if not 0 < self.distance_min_m <= self.distance_max_m:
-            raise ValueError("Need 0 < nearest distance ≤ farthest distance")
+        if self.distance_min_m <= 0:
+            raise ValueError("The nearest distance must be positive")
+        far = self.distance_min_m + (self.cavity.depth_m if self.cavity else 0.0)
+        self.distance_max_m = max(far, self.distance_max_m or 0.0)
+        if self.dose_factor <= 0:
+            raise ValueError("dose_factor must be positive")
+        if not 0 <= self.max_overspray < 1:
+            raise ValueError("max_overspray must be in [0, 1)")
         if self.sides not in (1, 2):
             raise ValueError("sides must be 1 or 2")
         if self.optimise not in ("water", "power"):
@@ -127,8 +136,6 @@ class Brief:
     def restricted(self) -> bool:
         """True if the user narrowed the choice (nozzle type, size or bar mode)."""
         return self.nozzle_types != "all" or self.size is not None or self.nozzle_line != "all"
-        if self.dose_factor <= 0:
-            raise ValueError("dose_factor must be positive")
 
     @property
     def target_dose(self) -> float:
@@ -263,7 +270,10 @@ def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
         if t > limit:
             break
         ok = True
-        for d in (brief.distance_min_m, brief.distance_max_m):
+        faces_at = {brief.distance_min_m}
+        if brief.distance_max_m > brief.distance_min_m + brief.cavity.depth_m + 1e-9:
+            faces_at.add(brief.distance_max_m - brief.cavity.depth_m)  # part faces at different depths
+        for d in sorted(faces_at):
             st = _station(brief, nz, 10.0, t, d, None, True)
             if any(s.coverage < 0.95 for s in station._cavity(st, 10.0)):
                 ok = False
@@ -289,6 +299,23 @@ def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pip
     return Pipe(brief.supply_length_m, d, brief.supply_material, brief.supply_fittings_k)
 
 
+def overspray(bars: list, height_m: float) -> float:
+    """Share of the sprayed water that lands outside the part (flow-weighted).
+
+    Along each bar the fans cover (n − 1)·spacing + footprint; anything beyond
+    the part height is wasted. Measured at the nearest surface, where the part
+    edges are."""
+    total = wasted = 0.0
+    for br in bars:
+        n = br.layout.nozzle_count
+        span = (n - 1) * br.layout.spacing_m + br.layout.footprint_width_m
+        q = br.flow_lpm
+        total += q
+        if span > height_m:
+            wasted += q * (1 - height_m / span)
+    return wasted / total if total else 0.0
+
+
 def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
             osc: bool = False, cavity_miss: list[str] | None = None) -> Option:
     nz = _nozzle(fam, size)
@@ -299,12 +326,13 @@ def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
     far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
     cav_imp = None
     if brief.cavity is not None:
-        path = brief.distance_max_m + brief.cavity.depth_m
-        if tilt:
-            path = brief.distance_max_m / math.cos(math.radians(tilt)) + brief.cavity.depth_m
+        path = brief.distance_min_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
         cav_imp = impact.peak_impact_bar(nz, p, path)
     dose = min(f.dose_l_per_m2 for f in r.faces)
     reasons = list(cavity_miss or [])
+    waste = overspray(r.bars, brief.height_m)
+    if waste > brief.max_overspray + 1e-9:
+        reasons.append(f"{waste:.0%} of the water misses the part (max {brief.max_overspray:.0%})")
     if dose < brief.target_dose * 0.999:
         reasons.append(f"dose {dose:.1f} < {brief.target_dose:.1f} L/m²")
     if far < brief.target_impact:
@@ -387,11 +415,12 @@ def design(brief: Brief) -> Design:
                                                   brief.distance_min_m, None, False, osc))
                 probe_cache[(ckey, osc)] = (
                     max(sum(b.layout.nozzle_count for b in probe.bars if b.bar.face == f) for f in _faces(brief)),
-                    sum(b.layout.nozzle_count for b in probe.bars))
-            per_face, total = probe_cache[(ckey, osc)]
+                    sum(b.layout.nozzle_count for b in probe.bars),
+                    overspray(probe.bars, brief.height_m))
+            per_face, total, waste = probe_cache[(ckey, osc)]
             cav_path = None
             if brief.cavity is not None:
-                cav_path = brief.distance_max_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
+                cav_path = brief.distance_min_m / math.cos(math.radians(tilt or 0.0)) + brief.cavity.depth_m
             p_min, p_max = nozzle_lines.pressure_range(fam)
             fam_pressures = [x for x in pressures if p_min <= x <= p_max]
             if not fam_pressures:
@@ -404,7 +433,8 @@ def design(brief: Brief) -> Design:
                     dose = per_face * q / area_rate
                     far = impact.peak_impact_bar(nz, p, brief.distance_max_m)
                     cav = impact.peak_impact_bar(nz, p, cav_path) if cav_path else None
-                    ok = (dose >= brief.target_dose * 0.999 and far >= brief.target_impact
+                    ok = (waste <= brief.max_overspray + 1e-9
+                          and dose >= brief.target_dose * 0.999 and far >= brief.target_impact
                           and (cav is None or cav >= brief.target_impact))
                     cost = (q * total, q * total * p) if brief.optimise == "water" else (q * total * p, q * total)
                     screened.append((not ok, cost, total, p, size))
@@ -426,7 +456,7 @@ def design(brief: Brief) -> Design:
                 chosen = _option(brief, fam, size, top, tilt, osc, cav_miss)
             options.append(chosen)
     passing = [o for o in options if o.passes]
-    best = min(passing, key=lambda o: o.score, default=None)
+    best = _pick(passing)
     if best is None:
         notes.append("No layout meets every rule. Look at the reasons in the options table: "
                      "move the bars closer, allow a higher pump pressure or lower the impact target.")
@@ -435,6 +465,16 @@ def design(brief: Brief) -> Design:
         free = replace(brief, nozzle_types="all", size=None, nozzle_line="all")
         rec = design(free).best
     return Design(brief, best, options, best.result.station.pipe if best else None, notes, rec)
+
+
+def _pick(passing: list[Option], tolerance: float = 0.20) -> Option | None:
+    """Least power (or water), but among the layouts within `tolerance` of the
+    best, the one with the fewest nozzles: simpler to build and to keep clean."""
+    if not passing:
+        return None
+    best_first = min(o.score[0] for o in passing)
+    near = [o for o in passing if o.score[0] <= best_first * (1 + tolerance) + 1e-12]
+    return min(near, key=lambda o: (o.nozzle_count, o.score))
 
 
 def _family_name(fam: str) -> str:
@@ -454,7 +494,7 @@ def from_dict(cfg: dict) -> Brief:
         height_m=float(part["height_m"]),
         conveyor_speed_m_min=float(part["conveyor_speed_m_min"]),
         distance_min_m=float(bars["distance_min_m"]),
-        distance_max_m=float(bars["distance_max_m"]),
+        distance_max_m=float(bars["distance_max_m"]) if bars.get("distance_max_m") not in (None, "") else None,
         manual=station.ManualReference(**cfg["manual_reference"]),
         sides=int(bars.get("sides", 1)),
         name=cfg.get("name", "rinse design"),
@@ -478,7 +518,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "max_overspray", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -575,12 +615,12 @@ def render(d: Design) -> str:
     pipes = physical_pipes(d)
     if b.pipes_per_side and len(pipes) < len(r.bars):
         lines += ["", "**Pipes to build** (the jet directions above, mounted on fewer rigid pipes):", "",
-                  "| Pipe | Nozzles on it, in order | Length | Spacing | Pipe size | Flow in |",
-                  "|---|---|---|---|---|---|"]
+                  "| Pipe | Nozzles from the bottom up (height on the part) | Length | Pipe size | Flow in |",
+                  "|---|---|---|---|---|"]
         for p in pipes:
-            order = " / ".join(f"{a:+g}° travel" if a else (f"{c:+g}° along pipe" if c else "straight")
-                               for a, c in p.nozzles)
-            lines.append(f"| {p.name} | {order} | {p.length_m * 100:.0f} cm | {p.spacing_m * 100:.0f} cm | "
+            order = " / ".join((f"{a:+g}° travel" if a else (f"{c:+g}° along pipe" if c else "straight"))
+                               + f" at {y * 100:.0f} cm" for (a, c), y in zip(p.nozzles, p.positions_m))
+            lines.append(f"| {p.name} | {order} | {p.length_m * 100:.0f} cm | "
                          f"{_pipe_name(p.pipe.diameter_mm, b.schedule) if p.pipe else '–'} | "
                          f"{p.pipe.inlet_flow_lpm:.0f} L/min at {p.pipe.inlet_velocity_m_s:.1f} m/s |")
         gaps = pipe_gaps(d, pipes)
@@ -688,7 +728,7 @@ def _size_table(d: Design) -> list[str]:
         far = impact.peak_impact_bar(nz, o.pressure_bar, b.distance_max_m)
         ok = dose >= b.target_dose * 0.999 and far >= b.target_impact
         if b.cavity is not None:
-            path = b.distance_max_m / math.cos(math.radians(o.cavity_tilt_deg or 0.0)) + b.cavity.depth_m
+            path = b.distance_min_m / math.cos(math.radians(o.cavity_tilt_deg or 0.0)) + b.cavity.depth_m
             ok = ok and impact.peak_impact_bar(nz, o.pressure_bar, path) >= b.target_impact
         lines.append(f"| {size:g} | {code}{mark} | {q:.2f} | {q * per:.0f} L/min | {dose:.1f} L/m² | "
                      f"{far:.4f} bar | {'yes' if ok else 'no'} |")
@@ -785,8 +825,9 @@ class PhysicalPipe:
     face: str
     name: str
     nozzles: list[tuple[float, float]]  # (tilt along travel, tilt along the pipe) of each nozzle, in order
+    positions_m: list[float]  # height of each nozzle, measured from the bottom edge of the part
     length_m: float
-    spacing_m: float
+    spacing_m: float  # mean spacing, for the pipe sizing
     pipe: object | None  # manifold.ManifoldResult
 
     def describe(self) -> str:
@@ -804,31 +845,21 @@ class PhysicalPipe:
         return ", ".join(parts)
 
 
-def pipe_gaps(d: Design, pipes: list[PhysicalPipe]) -> list[str]:
-    """Nozzles of one angle sit further apart on a shared pipe: check that their
-    fans still overlap at the nearest distance."""
-    o, b = d.best, d.brief
-    out = []
-    angle = o.result.bars[0].bar.nozzle.spray_angle_deg
-    for p in pipes:
-        for tilt in {a for a, _ in p.nozzles if a}:
-            idx = [i for i, (a, _) in enumerate(p.nozzles) if a == tilt]
-            if len(idx) < 2:
-                continue
-            gap = max(j - i for i, j in zip(idx, idx[1:])) * p.spacing_m
-            width = coverage.spray_width(b.distance_min_m, angle, tilt)
-            if gap > width:
-                out.append(f"{p.name}: the {tilt:+g}° nozzles are {gap * 100:.0f} cm apart but each fan is only "
-                           f"{width * 100:.0f} cm wide at {b.distance_min_m * 100:g} cm: add a nozzle or a pipe.")
-    return out
+def _footprint(d: Design, tilt: float) -> float:
+    """Fan width at the nearest surface along the pipe for a jet tilted along travel."""
+    angle = d.best.result.bars[0].bar.nozzle.spray_angle_deg
+    return coverage.spray_width(d.brief.distance_min_m, angle, tilt)
 
 
 def physical_pipes(d: Design) -> list[PhysicalPipe]:
-    """Group the jet directions onto the rigid pipes of each side.
+    """Group the jet directions onto the rigid pipes of each side and place
+    every nozzle so its fan lands on the part.
 
     With fewer pipes than directions, each direction tilted along travel gets a
-    pipe, and the nozzles tilted along the pipe are shared out between them
-    (one from each group per pipe), so every pipe carries a mix of angles.
+    pipe and the nozzles tilted along the pipe are shared out between them.
+    Nozzles of one direction keep their own layout: the end fans finish at the
+    part edges. A nozzle tilted along the pipe is moved so its fan, shifted by
+    distance × tan(tilt), stays inside the part.
     """
     from .manifold import size as size_bar
 
@@ -836,45 +867,76 @@ def physical_pipes(d: Design) -> list[PhysicalPipe]:
     out: list[PhysicalPipe] = []
     if o is None:
         return out
+    H, dist = b.height_m, b.distance_min_m
     for face in _faces(b):
         bars = [br for br in o.result.bars if br.bar.face == face]
         n_p = b.pipes_per_side if 0 < b.pipes_per_side < len(bars) else len(bars)
         travel = [br for br in bars if br.bar.tilt_deg != 0][:n_p]
         rest = [br for br in bars if br not in travel]
-        contents: list[list[tuple[float, float]]] = [[] for _ in range(n_p)]
-        lengths = [0.0] * n_p
+        contents: list[list[tuple[tuple[float, float], float]]] = [[] for _ in range(n_p)]
         for i, br in enumerate(travel):
-            contents[i] += [(br.bar.tilt_deg, br.bar.cross_tilt_deg)] * br.layout.nozzle_count
-            lengths[i] = max(lengths[i], br.bar_length_m)
-        k = len(travel) % n_p if n_p else 0
+            n, sp = br.layout.nozzle_count, br.layout.spacing_m
+            first = (H - (n - 1) * sp) / 2
+            contents[i] += [((br.bar.tilt_deg, br.bar.cross_tilt_deg), first + k * sp) for k in range(n)]
+        # nozzles tilted along the pipe (or straight ones that did not get a pipe of their own)
+        leftovers = []
         for br in rest:
-            for _ in range(br.layout.nozzle_count):
-                j = k % n_p
-                contents[j].append((br.bar.tilt_deg, br.bar.cross_tilt_deg))
-                lengths[j] = max(lengths[j], br.bar_length_m)
-                k += 1
+            n, sp = br.layout.nozzle_count, br.layout.spacing_m
+            first = (H - (n - 1) * sp) / 2
+            for k in range(n):
+                centre = first + k * sp
+                leftovers.append(((br.bar.tilt_deg, br.bar.cross_tilt_deg), centre))
+        if travel:
+            for k, (ang, centre) in enumerate(leftovers):
+                contents[(len(travel) + k) % n_p].append((ang, centre))
+        else:
+            for k, (ang, centre) in enumerate(leftovers):
+                contents[k % n_p].append((ang, centre))
         q = o.result.bars[0].flow_per_nozzle_lpm
         kk = o.result.bars[0].bar.nozzle.k
-        for i, noz in enumerate(contents):
-            if not noz:
+        for i, items in enumerate(contents):
+            if not items:
                 continue
-            # interleave the angles along the pipe
-            noz.sort(key=lambda a: (a[0] == 0, a))
-            mixed: list[tuple[float, float]] = []
-            a_ = [x for x in noz if x[0] != 0]
-            c_ = sorted([x for x in noz if x[0] == 0], key=lambda x: -x[1])  # aim toward the middle
-            while a_ or c_:
-                if a_:
-                    mixed.append(a_.pop(0))
-                if c_:
-                    mixed.append(c_.pop(0))
-            n = len(mixed)
-            # one angle: keep its own layout; mixed angles: spread them over the part
-            length = lengths[i] if len(set(mixed)) == 1 else max(lengths[i], b.height_m * 0.8)
-            spacing = (length - 0.1) / (n - 1) if n > 1 else 0.0
+            placed = [(ang, c) for ang, c in items if not (ang[0] == 0 and ang[1] != 0)]
+            cross_items = [it for it in items if it[0][0] == 0 and it[0][1] != 0]
+            for (tilt, cross), _ in cross_items:
+                # the fan, shifted by distance × tan(tilt), must stay on the part;
+                # within that, keep the nozzle as far as possible from the others
+                w = _footprint(d, 0.0) / math.cos(math.radians(cross))
+                shift = dist * math.tan(math.radians(cross))
+                lo, hi = w / 2 - shift, max(w / 2, H - w / 2) - shift
+                taken = [c for _, c in placed]
+                steps = max(1, int((hi - lo) / 0.01))
+                cands = [lo + (hi - lo) * k / steps for k in range(steps + 1)]
+                pos = max(cands, key=lambda y: (min((abs(y - c) for c in taken), default=1.0),
+                                                -abs(y + shift - H / 2)))
+                placed.append(((tilt, cross), pos))
+            placed.sort(key=lambda it: it[1])
+            positions = [pos for _, pos in placed]
+            nozzles_ = [ang for ang, _ in placed]
+            n = len(positions)
+            length = (positions[-1] - positions[0]) + 2 * 0.05
+            spacing = (positions[-1] - positions[0]) / (n - 1) if n > 1 else 0.0
             pipe = size_bar(kk, n, max(spacing, 0.02), q, "end", b.schedule) if q > 0 else None
             name = f"pipe {i + 1}" + (f" ({face})" if b.sides == 2 else "")
-            out.append(PhysicalPipe(face, name, mixed, length, spacing, pipe))
+            out.append(PhysicalPipe(face, name, nozzles_, positions, length, spacing, pipe))
+    return out
+
+
+def pipe_gaps(d: Design, pipes: list[PhysicalPipe]) -> list[str]:
+    """Check that the fans of each angle still cover the part, and that no two
+    nozzles sit on top of each other."""
+    b = d.brief
+    out = []
+    for p in pipes:
+        for tilt in {a for a, _ in p.nozzles if a}:
+            pos = [y for (a, _), y in zip(p.nozzles, p.positions_m) if a == tilt]
+            w = _footprint(d, tilt)
+            if len(pos) > 1 and max(y2 - y1 for y1, y2 in zip(pos, pos[1:])) > w:
+                out.append(f"{p.name}: the {tilt:+g}° fans leave gaps: add a nozzle or a pipe.")
+        close = [y2 - y1 for y1, y2 in zip(p.positions_m, p.positions_m[1:]) if y2 - y1 < 0.04]
+        if close:
+            out.append(f"{p.name}: two nozzles less than 4 cm apart: mount them on a short tee or offset them.")
     return out
 
 
@@ -956,7 +1018,8 @@ def diagram_svg(d: Design) -> str:
     out.append(f'<line x1="{x0:.0f}" y1="{fy:.0f}" x2="{x0:.0f}" y2="{fy - stand:.0f}" stroke="#888" '
                'stroke-dasharray="4 3"/>')
     t(x0 + 6, fy - stand / 2 + 4, f"{b.distance_min_m * 100:g} cm to the nearest surface", 11, "start")
-    t(x0 + 6, fy - stand / 2 + 18, f"{b.distance_max_m * 100:g} cm to the farthest", 11, "start")
+    t(x0 + 6, fy - stand / 2 + 18, f"{b.distance_max_m * 100:g} cm to the bottom of the pocket"
+      if b.cavity else f"{b.distance_max_m * 100:g} cm to the farthest", 11, "start")
 
     # pump and supply pipe
     px, py = 60, 395
@@ -977,37 +1040,41 @@ def diagram_svg(d: Design) -> str:
         if y > cy:
             out.append(f'<line x1="{x:.0f}" y1="{py}" x2="{x:.0f}" y2="{y + 8:.0f}" stroke="#999" stroke-width="1.5"/>')
 
-    # --- one pipe seen from the conveyor ----------------------------------------
+    # --- one pipe seen from the conveyor (to scale vertically) ------------------
     p0 = pipes[0]
     ox = 660
     t(790, 22, "Pipe 1, seen from the conveyor", 14, weight="bold")
-    hs = 280.0 / max(b.height_m, p0.length_m)
-    top, bottom = 60.0, 60.0 + b.height_m * hs
+    out.append('<clipPath id="sideview"><rect x="600" y="34" width="340" height="330"/></clipPath>')
+    out.append('<g clip-path="url(#sideview)">')
+    lo = min(0.0, p0.positions_m[0] - 0.05)
+    hi = max(b.height_m, p0.positions_m[-1] + 0.05)
+    hs = 280.0 / (hi - lo)
+    base = 345.0  # svg y of the lowest point drawn
+    def Y(h):  # height on the part → svg y
+        return base - (h - lo) * hs
+    top, bottom = Y(b.height_m), Y(0.0)
     part_x = ox + 150
     out.append(f'<rect x="{part_x}" y="{top:.0f}" width="70" height="{bottom - top:.0f}" fill="#d9b38c" stroke="#8a6a45"/>')
-    t(part_x + 35, bottom + 16, "part", 12)
-    bar_top = top + (b.height_m - p0.length_m) / 2 * hs
-    out.append(f'<line x1="{ox + 40}" y1="{bar_top:.0f}" x2="{ox + 40}" y2="{bar_top + p0.length_m * hs:.0f}" '
-               'stroke="#2f6db0" stroke-width="7" stroke-linecap="round"/>')
-    n = len(p0.nozzles)
-    first = bar_top + 0.05 * hs
-    reach = part_x - ox - 44
-    half = math.tan(math.radians(o.result.bars[0].bar.nozzle.spray_angle_deg) / 2) * reach
-    for i, (tilt, cross) in enumerate(p0.nozzles):
-        y = first + i * p0.spacing_m * hs
-        y1 = y + math.tan(math.radians(cross)) * reach
-        # fan lies along the pipe: in this view it opens up and down
-        out.append(f'<polygon points="{ox + 44},{y:.0f} {part_x},{y1 - half:.0f} {part_x},{y1 + half:.0f}" '
+    out.append(f'<line x1="{ox + 40}" y1="{Y(p0.positions_m[-1] + 0.05):.0f}" x2="{ox + 40}" '
+               f'y2="{Y(p0.positions_m[0] - 0.05):.0f}" stroke="#2f6db0" stroke-width="7" stroke-linecap="round"/>')
+    for (tilt, cross), h in zip(p0.nozzles, p0.positions_m):
+        y = Y(h)
+        w = _footprint(d, tilt) / math.cos(math.radians(cross))
+        centre = h + b.distance_min_m * math.tan(math.radians(cross))
+        out.append(f'<polygon points="{ox + 44},{y:.0f} {part_x},{Y(centre + w / 2):.0f} {part_x},{Y(centre - w / 2):.0f}" '
                    f'fill="#4a90d9" fill-opacity="0.22" stroke="#2f6db0" stroke-width="0.8"/>')
         out.append(f'<circle cx="{ox + 44}" cy="{y:.0f}" r="4.5" fill="#1d4f86"/>')
         lab = f"{tilt:+g}° travel" if tilt else (f"{cross:+g}° along pipe" if cross else "straight")
         t(ox + 30, y + 4, lab, 10, "end")
+    out.append("</g>")
+    t(part_x + 35, bottom + 16, "part", 12)
     out.append(f'<line x1="{part_x + 85}" y1="{top:.0f}" x2="{part_x + 85}" y2="{bottom:.0f}" stroke="#888"/>')
     t(part_x + 90, (top + bottom) / 2, f"{b.height_m:g} m", 12, "start")
-    t(ox + 40, bar_top - 8, f"pipe {p0.length_m * 100:.0f} cm", 11)
-    info = [f"{n} × {o.code} at {o.pressure_bar:g} bar",
-            f"every {p0.spacing_m * 100:.0f} cm, pipe {p0.pipe.nominal if p0.pipe else ''} sch {b.schedule}",
-            f"{len(pipes)} rigid pipes like this, fixed",
+    t(ox + 40, Y(p0.positions_m[-1] + 0.05) - 8, f"pipe {p0.length_m * 100:.0f} cm", 11)
+    waste = overspray(r.bars, b.height_m)
+    info = [f"{len(p0.nozzles)} × {o.code} at {o.pressure_bar:g} bar",
+            f"pipe {p0.pipe.nominal if p0.pipe else ''} sch {b.schedule}, {len(pipes)} pipes, fixed",
+            f"water on the part: {100 - waste * 100:.0f} %",
             f"pump {r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar"]
     for i, line in enumerate(info):
         t(ox - 30, 378 + i * 15, line, 12, "start")
