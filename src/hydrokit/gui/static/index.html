@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hydrokit</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1d2433; --muted: #5d6677; --line: #d9dde5;
+    --accent: #1f5fbf; --accent-soft: #e8f0fc; --ok: #1d7a43; --ok-soft: #e6f4ec;
+    --warn: #8a5a00; --warn-soft: #fff4dc; --bad: #b3261e; --bad-soft: #fdecea;
+    --radius: 8px; --gap: 16px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.45; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { color: var(--muted); }
+  nav { display: flex; gap: 4px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+  nav button { border: 0; background: none; padding: 12px 14px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap; }
+  nav button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  nav button:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  main { display: grid; grid-template-columns: minmax(340px, 460px) 1fr; gap: var(--gap); padding: var(--gap) 24px 48px; align-items: start; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } #form-panel { position: static; max-height: none; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  #form-panel { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
+  .module-head h2 { margin: 0 0 2px; font-size: 18px; }
+  .module-head p { margin: 0 0 12px; color: var(--muted); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; color: var(--ink); }
+  button.btn:hover { border-color: var(--accent); }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
+  fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 12px; padding: 10px 12px 4px; }
+  legend { font-weight: 600; padding: 0 4px; }
+  legend label { font-weight: 600; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  fieldset.off > .field, fieldset.off > .list { display: none; }
+  .field { display: grid; grid-template-columns: 1fr 150px; gap: 2px 10px; align-items: center; margin-bottom: 8px; }
+  .field > label { font-size: 14px; }
+  .field .help { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); margin-top: -2px; }
+  .field .err { grid-column: 1 / -1; font-size: 12.5px; color: var(--bad); }
+  .field.wide { grid-template-columns: 1fr; }
+  .input { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow: hidden; }
+  .input:focus-within { border-color: var(--accent); }
+  .input input, .input select { border: 0; padding: 6px 8px; font: inherit; width: 100%; min-width: 0; background: transparent; }
+  .input .unit { padding: 6px 8px; color: var(--muted); background: #f1f3f6; font-size: 13px; white-space: nowrap; display: flex; align-items: center; }
+  .field.invalid .input { border-color: var(--bad); background: var(--bad-soft); }
+  textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; min-height: 90px; resize: vertical; }
+  .field.invalid textarea { border-color: var(--bad); }
+  .check { display: flex; align-items: center; gap: 8px; }
+  .list-item { border: 1px dashed var(--line); border-radius: 6px; padding: 8px 10px 2px; margin-bottom: 10px; }
+  .list-item-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+  .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 20px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .status.busy .dot { background: var(--accent); }
+  .status.error .dot { background: var(--bad); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 10px 0 14px; }
+  .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: #fff; }
+  .card .label { font-size: 12.5px; color: var(--muted); }
+  .card .value { font-size: 19px; font-weight: 650; margin-top: 2px; overflow-wrap: anywhere; }
+  .card.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .card.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .card.bad { border-color: var(--bad); background: var(--bad-soft); }
+  .alert { border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px; }
+  .alert.warn { background: var(--warn-soft); border: 1px solid #e9c46a; }
+  .alert.bad { background: var(--bad-soft); border: 1px solid #f0a8a2; }
+  .alert ul { margin: 4px 0 0; padding-left: 20px; }
+  .alert h3 { margin: 0; font-size: 14px; }
+  .report h2 { font-size: 17px; margin: 18px 0 6px; }
+  .report h3 { font-size: 15px; margin: 16px 0 6px; }
+  .report table { border-collapse: collapse; margin: 6px 0 12px; font-size: 14px; }
+  .report th, .report td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+  .report th { background: #f1f3f6; }
+  .report td:not(:first-child) { font-variant-numeric: tabular-nums; }
+  .report ul, .report ol { padding-left: 22px; }
+  .report .sub { list-style: circle; }
+  .report code, .report pre { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .empty { color: var(--muted); padding: 30px 0; text-align: center; }
+  .results-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .results-head h2 { margin: 0; font-size: 18px; }
+  .sr { position: absolute; left: -9999px; }
+  @media print {
+    header nav, nav, #form-panel, .toolbar, .results-actions { display: none !important; }
+    main { display: block; padding: 0; }
+    .panel { border: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>hydrokit</h1>
+  <span>Engineering calculations for hydraulic systems and water treatment</span>
+</header>
+<nav id="tabs" role="tablist" aria-label="Calculation modules"></nav>
+<main>
+  <section id="form-panel" class="panel" aria-label="Inputs">
+    <div class="module-head"><h2 id="module-title"></h2><p id="module-sub"></p></div>
+    <div class="toolbar">
+      <select id="example-select" aria-label="Example"></select>
+      <button class="btn" id="load-example" type="button">Load example</button>
+      <button class="btn" id="reset" type="button" title="Clear the form">Reset</button>
+    </div>
+    <form id="form" novalidate autocomplete="off"></form>
+  </section>
+  <section class="panel" aria-label="Results" aria-live="polite">
+    <div class="results-head">
+      <h2>Results</h2>
+      <div class="results-actions toolbar" style="margin:0">
+        <button class="btn" id="copy" type="button">Copy report</button>
+        <button class="btn" id="download" type="button">Download inputs (.toml)</button>
+        <button class="btn" id="print" type="button">Print</button>
+      </div>
+    </div>
+    <div class="status" id="status"><span class="dot"></span><span id="status-text">Ready</span></div>
+    <div id="error"></div>
+    <div class="cards" id="cards"></div>
+    <div id="warnings"></div>
+    <div class="report" id="report"><p class="empty">Fill in the form or load an example. Results update as you type.</p></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Form schemas. Keys are paths in the configuration sent to the server, the
+// same structure as the TOML example files.
+// Field types: int, num, pct (shown in %, stored as a fraction), text,
+// select, bool, points (lines of "x, y").
+// ---------------------------------------------------------------------------
+const MATERIALS = ["pvc", "hdpe", "galvanized", "steel", "stainless"];
+
+const MODULES = {
+  house: {
+    tab: "Home booster", title: "Constant-pressure system for a home",
+    sub: "Peak demand from the fixtures (Hunter's method), set point, pump and variable-speed drive.",
+    sections: [
+      { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "My house" }] },
+      { title: "Bathrooms and fixtures", fields: [
+        { k: "fixtures.full_bathrooms", l: "Full bathrooms", t: "int", d: 2, h: "Toilet + lavatory + shower" },
+        { k: "fixtures.half_bathrooms", l: "Half bathrooms", t: "int", d: 1, h: "Toilet + lavatory" },
+        { k: "fixtures.kitchen_sinks", l: "Kitchen sinks", t: "int", d: 1 },
+        { k: "fixtures.dishwashers", l: "Dishwashers", t: "int", d: 0 },
+        { k: "fixtures.clothes_washers", l: "Clothes washers", t: "int", d: 1 },
+        { k: "fixtures.laundry_sinks", l: "Laundry sinks", t: "int", d: 1 },
+        { k: "fixtures.bathtubs", l: "Bathtubs", t: "int", d: 0, h: "Only those outside the full bathrooms" },
+        { k: "fixtures.extra_lavatories", l: "Extra lavatories", t: "int", d: 0 },
+        { k: "fixtures.extra_showers", l: "Extra showers", t: "int", d: 0 },
+      ]},
+      { title: "Flows that run during the peak", fields: [
+        { k: "continuous.hose_bibbs_in_use", l: "Hose bibbs in use", t: "int", d: 0, h: "Counted as 5 gpm (19 L/min) each" },
+        { k: "continuous.irrigation_lpm", l: "Irrigation", t: "num", u: "L/min", d: 0, h: "0 if irrigation runs at other times" },
+        { k: "continuous.other_continuous_lpm", l: "Other continuous", t: "num", u: "L/min", d: 0 },
+      ]},
+      { title: "Building", fields: [
+        { k: "building.highest_fixture_m", l: "Highest fixture above the pump", t: "num", u: "m", d: 6 },
+        { k: "building.pipe_length_m", l: "Pipe length to that fixture", t: "num", u: "m", d: 30, min: 0.1 },
+        { k: "building.min_fixture_pressure_bar", l: "Pressure needed at the fixture", t: "num", u: "bar", d: 1.4, h: "1.4 bar (20 psi) for a pressure-balancing shower" },
+        { k: "building.suction_head_m", l: "Water level above the pump inlet", t: "num", u: "m", d: 0, h: "Negative if the pump lifts from below" },
+        { k: "building.equipment_loss_bar", l: "Losses in meter, filters, valves", t: "num", u: "bar", d: 0.3 },
+        { k: "building.people", l: "People", t: "int", d: 4, min: 1 },
+        { k: "building.litres_per_person_day", l: "Consumption per person", t: "num", u: "L/day", d: 200 },
+        { k: "building.storage_days", l: "Storage", t: "num", u: "days", d: 1 },
+      ]},
+      { title: "Pump curve", toggle: true, on: true, fields: [
+        { k: "pump.name", l: "Pump", t: "text", d: "multistage pump" },
+        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.55 },
+        { k: "pump.points_lpm_m", l: "Curve at full speed", t: "points", h: "One point per line: flow L/min, head m", d: [[0, 58], [40, 54], [80, 46], [120, 34], [150, 22]] },
+      ]},
+    ],
+  },
+  well: {
+    tab: "Well pumping", title: "Well pumping to a tank or sprinklers",
+    sub: "Total dynamic head, pipes, irrigation laterals and pump candidates.",
+    sections: [
+      { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "My well" }] },
+      { title: "Well", fields: [
+        { k: "well.static_level_m", l: "Static water level", t: "num", u: "m", d: 40, h: "Below the wellhead" },
+        { k: "well.specific_capacity_lps_per_m", l: "Specific capacity", t: "num", u: "L/s per m", d: 1.5, min: 0.001, h: "From a pumping test: flow ÷ drawdown" },
+        { k: "well.pump_setting_m", l: "Pump intake depth", t: "num", u: "m", d: 60 },
+        { k: "well.casing_diameter_mm", l: "Casing inside diameter", t: "num", u: "mm", d: 152.4 },
+        { k: "well.motor_diameter_mm", l: "Motor diameter", t: "num", u: "mm", d: 101.6 },
+      ]},
+      { title: "Column pipe (pump to wellhead)", fields: [
+        { k: "column.length_m", l: "Length", t: "num", u: "m", d: 60 },
+        { k: "column.diameter_mm", l: "Inside diameter", t: "num", u: "mm", d: 62.7 },
+        { k: "column.material", l: "Material", t: "select", o: MATERIALS, d: "galvanized" },
+      ]},
+      { title: "Line pipes (wellhead to discharge)", list: "line", addLabel: "Add pipe", min: 0, item: [
+        { k: "length_m", l: "Length", t: "num", u: "m", d: 100 },
+        { k: "diameter_mm", l: "Inside diameter", t: "num", u: "mm", d: 73.6 },
+        { k: "material", l: "Material", t: "select", o: MATERIALS, d: "pvc" },
+        { k: "fittings_k", l: "Fittings (sum of K)", t: "num", d: 5 },
+      ]},
+      { title: "Discharge", fields: [
+        { k: "discharge.kind", l: "Water goes to", t: "select", o: [["tank", "a storage tank"], ["irrigation", "sprinkler laterals"]], d: "tank" },
+        { k: "discharge.elevation_m", l: "Elevation above the wellhead", t: "num", u: "m", d: 15 },
+        { k: "discharge.laterals_running", l: "Laterals running at once", t: "int", d: 2, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.sprinklers_per_lateral", l: "Sprinklers per lateral", t: "int", d: 10, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.spacing_m", l: "Sprinkler spacing", t: "num", u: "m", d: 12, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.lateral_diameter_mm", l: "Lateral inside diameter", t: "num", u: "mm", d: 54.2, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.lateral_slope_m", l: "Lateral rise (+) or fall (−)", t: "num", u: "m", d: 0, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.sprinkler.name", l: "Sprinkler", t: "text", d: "impact sprinkler", show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.sprinkler.flow_lpm", l: "Sprinkler flow", t: "num", u: "L/min", d: 20, show: ["discharge.kind", "irrigation"] },
+        { k: "discharge.sprinkler.pressure_bar", l: "Sprinkler pressure", t: "num", u: "bar", d: 3, show: ["discharge.kind", "irrigation"] },
+      ]},
+      { title: "Operation", fields: [
+        { k: "design.flow_lps", l: "Design flow", t: "num", u: "L/s", d: 5, opt: true, h: "For irrigation leave empty: the sprinklers set the flow" },
+        { k: "design.hours_per_day", l: "Pumping hours", t: "num", u: "h/day", d: 12 },
+        { k: "design.energy_cost_per_kwh", l: "Energy price", t: "num", u: "per kWh", opt: true },
+      ]},
+      { title: "Pump candidates", list: "pumps", addLabel: "Add pump", min: 0, item: [
+        { k: "name", l: "Pump", t: "text", d: "submersible pump" },
+        { k: "motor_hp", l: "Motor", t: "num", u: "HP", d: 7.5 },
+        { k: "efficiency", l: "Pump efficiency", t: "pct", d: 0.7 },
+        { k: "points_lpm_m", l: "Curve", t: "points", h: "One point per line: flow L/min, head m", d: [[0, 110], [150, 100], [300, 82], [400, 58]] },
+      ]},
+    ],
+  },
+  water: {
+    tab: "Water treatment", title: "Drinking or purified water from a raw analysis",
+    sub: "Checks the analysis, compares it with NOM-127-SSA1-2021 and proposes the treatment train.",
+    sections: [
+      { title: "Analysis", fields: [
+        { k: "name", l: "Name", t: "text", d: "Well water" },
+        { k: "pH", l: "pH", t: "num", d: 7.5, min: 0.1 },
+        { k: "temperature_c", l: "Temperature", t: "num", u: "°C", d: 25 },
+        { k: "TDS", l: "TDS measured", t: "num", u: "mg/L", opt: true, h: "Leave empty to calculate it from the ions" },
+        { k: "SiO2", l: "Silica SiO2", t: "num", u: "mg/L", d: 20 },
+        { k: "free_chlorine", l: "Free chlorine", t: "num", u: "mg/L", d: 0 },
+      ]},
+      { title: "Ions (mg/L of each ion)", fields: [
+        ["Ca", "Calcium Ca"], ["Mg", "Magnesium Mg"], ["Na", "Sodium Na"], ["K", "Potassium K"],
+        ["Fe", "Iron Fe"], ["Mn", "Manganese Mn"], ["HCO3", "Bicarbonate HCO3"], ["CO3", "Carbonate CO3"],
+        ["SO4", "Sulfate SO4"], ["Cl", "Chloride Cl"], ["NO3", "Nitrate NO3"], ["F", "Fluoride F"],
+      ].map(([ion, label]) => ({ k: "ions." + ion, l: label, t: "num", u: "mg/L", opt: true })) },
+      { title: "Design", fields: [
+        { k: "design.purpose", l: "Purpose", t: "select", o: [["potable", "drinking water (filter, soften, chlorinate)"], ["purified", "purified water (reverse osmosis)"]], d: "potable" },
+        { k: "design.flow_m3h", l: "Treated flow", t: "num", u: "m³/h", d: 2, min: 0.001 },
+        { k: "design.hours_per_day", l: "Operating hours", t: "num", u: "h/day", d: 20 },
+        { k: "design.hardness_target", l: "Hardness target", t: "num", u: "mg/L CaCO3", opt: true, h: "Empty = the standard's limit" },
+        { k: "design.tds_target", l: "TDS target", t: "num", u: "mg/L", opt: true },
+        { k: "design.chlorine_residual", l: "Free chlorine residual", t: "num", u: "mg/L", d: 1.0, show: ["design.purpose", "potable"] },
+        { k: "design.chlorine_demand", l: "Measured chlorine demand", t: "num", u: "mg/L", opt: true, show: ["design.purpose", "potable"], h: "Empty = estimated; a jar test is better" },
+        { k: "design.regeneration_days", l: "Softener cycle", t: "num", u: "days", d: 1 },
+        { k: "design.antiscalant", l: "RO with antiscalant", t: "bool", d: true },
+      ]},
+    ],
+  },
+  wastewater: {
+    tab: "Wastewater", title: "Machining wastewater to the sewer",
+    sub: "Equalisation, oil separation, neutralisation, flotation and sludge storage, checked against NOM-002-SEMARNAT-1996.",
+    sections: [
+      { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "Machining shop" }] },
+      { title: "Wastewater", fields: [
+        { k: "influent.flow_m3_day", l: "Flow", t: "num", u: "m³/day", d: 20, min: 0.001 },
+        { k: "influent.production_hours", l: "Hours it arrives", t: "num", u: "h/day", d: 9, min: 0.1 },
+        { k: "influent.free_oil_mg_l", l: "Free oil", t: "num", u: "mg/L", d: 800 },
+        { k: "influent.emulsified_oil_mg_l", l: "Emulsified oil", t: "num", u: "mg/L", d: 1500, h: "Soluble cutting fluids: do not separate by gravity" },
+        { k: "influent.tss_mg_l", l: "Suspended solids", t: "num", u: "mg/L", d: 400 },
+        { k: "influent.ph", l: "pH", t: "num", d: 4.5 },
+        { k: "influent.acidity_mg_caco3_l", l: "Acidity (titrated)", t: "num", u: "mg/L CaCO3", opt: true, h: "Empty = estimated from pH (too low for buffered wastes)" },
+        { k: "influent.temperature_c", l: "Temperature", t: "num", u: "°C", d: 28 },
+      ]},
+      { title: "Metals (optional, mg/L)", fields: ["Zn", "Ni", "Cu", "Pb", "Cd", "Cr6"].map(m => ({ k: "influent.metals." + m, l: m === "Cr6" ? "Hexavalent chromium" : m, t: "num", u: "mg/L", opt: true })) },
+      { title: "Treatment", fields: [
+        { k: "design.treatment_hours", l: "Treatment hours", t: "num", u: "h/day", d: 16 },
+        { k: "design.separator", l: "Oil separator", t: "select", o: [["plate", "coalescing plates (60 µm)"], ["gravity", "gravity / API (150 µm)"]], d: "plate" },
+        { k: "design.free_oil_removal", l: "Separator removal of free oil", t: "pct", d: 0.9 },
+        { k: "design.coagulant", l: "Coagulant", t: "select", o: ["ferric chloride", "alum"], d: "ferric chloride" },
+        { k: "design.coagulant_mg_l", l: "Coagulant dose", t: "num", u: "mg/L", d: 150, h: "From a jar test" },
+        { k: "design.polymer_mg_l", l: "Polymer dose", t: "num", u: "mg/L", d: 2 },
+        { k: "design.daf_loading_m_h", l: "DAF surface loading", t: "num", u: "m/h", d: 6, min: 0.1 },
+        { k: "design.daf_oil_removal", l: "DAF removal of oil", t: "pct", d: 0.9 },
+        { k: "design.daf_tss_removal", l: "DAF removal of solids", t: "pct", d: 0.85 },
+        { k: "design.polishing", l: "Polishing stage", t: "text", opt: true, d: "", h: "e.g. organoclay filter, ultrafiltration; empty = none" },
+        { k: "design.polishing_oil_removal", l: "Polishing removal of oil", t: "pct", d: 0 },
+        { k: "design.tss_limit_mg_l", l: "TSS limit (local conditions)", t: "num", u: "mg/L", opt: true },
+      ]},
+      { title: "Residues", fields: [
+        { k: "design.dewatered_solids", l: "Sludge solids after dewatering", t: "pct", d: 0.2, opt: true, h: "Empty = DAF float stored as it is" },
+        { k: "design.float_solids", l: "DAF float solids", t: "pct", d: 0.04 },
+        { k: "design.collection_days", l: "Days between collections", t: "num", u: "days", d: 15 },
+      ]},
+    ],
+  },
+  spray: {
+    tab: "Spray rinse", title: "Conveyor spray wash or rinse station",
+    sub: "Nozzles, pump operating point, jet impact, pocket coverage and comparison with a manual lance.",
+    sections: [
+      { title: "Project", fields: [{ k: "name", l: "Name", t: "text", d: "Rinse station" }] },
+      { title: "Part and conveyor", fields: [
+        { k: "part.coverage_m", l: "Height to cover", t: "num", u: "m", d: 1.0, min: 0.01 },
+        { k: "part.conveyor_speed_m_min", l: "Conveyor speed", t: "num", u: "m/min", d: 1.5, min: 0.01 },
+        { k: "part.pitch_m", l: "Distance between parts", t: "num", u: "m", opt: true },
+        { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
+      ]},
+      { title: "Spray bars", list: "bars", addLabel: "Add bar", min: 1, item: [
+        { k: "label", l: "Bar", t: "text", d: "straight" },
+        { k: "nozzle", l: "Nozzle", t: "text", d: "turbo:025:20", h: "hp:25030 · turbo:030:20 · iso:04 · orifice:1.2:40" },
+        { k: "distance_m", l: "Distance to the part", t: "num", u: "m", d: 0.15 },
+        { k: "tilt_deg", l: "Tilt along travel", t: "num", u: "°", d: 0 },
+        { k: "cross_tilt_deg", l: "Tilt along the bar", t: "num", u: "°", d: 0 },
+        { k: "count", l: "Nozzles", t: "int", opt: true, h: "Empty = enough for the overlap" },
+        { k: "overlap", l: "Overlap", t: "pct", d: 0.3 },
+        { k: "oscillating", l: "Oscillating bar", t: "bool", d: false },
+      ]},
+      { title: "Pump", fields: [
+        { k: "pump.kind", l: "Type", t: "select", o: [["plunger", "plunger (positive displacement)"], ["curve", "centrifugal (curve)"]], d: "plunger" },
+        { k: "pump.name", l: "Pump", t: "text", d: "pump" },
+        { k: "pump.flow_lpm", l: "Flow", t: "num", u: "L/min", d: 40, show: ["pump.kind", "plunger"] },
+        { k: "pump.max_pressure_bar", l: "Max. pressure", t: "num", u: "bar", d: 150, show: ["pump.kind", "plunger"] },
+        { k: "pump.points_lpm_bar", l: "Curve", t: "points", h: "One point per line: flow L/min, pressure bar", d: [[0, 22], [40, 20], [80, 15], [120, 6]], show: ["pump.kind", "curve"] },
+        { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.6 },
+      ]},
+      { title: "Pipe from pump to bars", toggle: true, fields: [
+        { k: "pipe.length_m", l: "Length", t: "num", u: "m", d: 8 },
+        { k: "pipe.diameter_mm", l: "Inside diameter", t: "num", u: "mm", d: 19 },
+        { k: "pipe.material", l: "Material", t: "select", o: ["stainless", "pvc", "galvanized", "rubber_hose"], d: "stainless" },
+        { k: "pipe.fittings_k", l: "Fittings (sum of K)", t: "num", d: 6 },
+        { k: "pipe.rated_pressure_bar", l: "Rated pressure", t: "num", u: "bar", opt: true },
+      ]},
+      { title: "Manual lance for comparison", toggle: true, on: true, fields: [
+        { k: "manual_reference.pressure_bar", l: "Pressure", t: "num", u: "bar", d: 110 },
+        { k: "manual_reference.flow_lpm", l: "Flow", t: "num", u: "L/min", d: 5.7 },
+        { k: "manual_reference.seconds_per_part", l: "Time per part", t: "num", u: "s", d: 60 },
+        { k: "manual_reference.area_m2", l: "Area washed per part", t: "num", u: "m²", d: 1.2 },
+        { k: "manual_reference.spray_angle_deg", l: "Lance nozzle angle", t: "num", u: "°", d: 25 },
+        { k: "manual_reference.distance_m", l: "Lance distance", t: "num", u: "m", d: 1.5 },
+      ]},
+      { title: "Pocket in the part", toggle: true, on: true, fields: [
+        { k: "cavity.width_m", l: "Opening width", t: "num", u: "m", d: 0.3 },
+        { k: "cavity.depth_m", l: "Depth", t: "num", u: "m", d: 0.25 },
+      ]},
+      { title: "Heating", toggle: true, fields: [
+        { k: "heating.target_c", l: "Water temperature", t: "num", u: "°C", d: 55 },
+        { k: "heating.supply_c", l: "Supply temperature", t: "num", u: "°C", d: 20 },
+        { k: "heating.makeup_fraction", l: "Make-up water", t: "pct", d: 0.1 },
+      ]},
+    ],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) n.append(kid);
+  return n;
+};
+const getPath = (obj, path) => path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
+const setPath = (obj, path, value) => {
+  const keys = path.split("."); let o = obj;
+  keys.slice(0, -1).forEach(k => { if (typeof o[k] !== "object" || o[k] === null) o[k] = {}; o = o[k]; });
+  o[keys[keys.length - 1]] = value;
+};
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("hydrokit:" + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("hydrokit:" + k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+};
+let uid = 0;
+
+// ---------------------------------------------------------------------------
+// Form rendering
+// ---------------------------------------------------------------------------
+let current = "house";
+
+function fieldNode(f, value, fromCfg = false) {
+  const id = "f" + (++uid);
+  const wrap = el("div", { class: "field" + (f.t === "points" ? " wide" : ""), "data-key": f.k, "data-type": f.t });
+  if (f.show) wrap.dataset.show = JSON.stringify(f.show);
+  if (f.opt) wrap.dataset.opt = "1";
+  const label = el("label", { for: id }, f.l);
+  let control;
+  if (f.t === "select") {
+    control = el("select", { id });
+    for (const o of f.o) {
+      const [v, text] = Array.isArray(o) ? o : [o, o];
+      control.append(el("option", { value: v }, text));
+    }
+    control.value = value ?? f.d;
+    control = el("div", { class: "input" }, control);
+  } else if (f.t === "bool") {
+    const box = el("input", { id, type: "checkbox" });
+    box.checked = value ?? f.d ?? false;
+    wrap.append(el("div", { class: "check", style: "grid-column: 1 / -1" }, box, el("label", { for: id }, f.l)));
+    if (f.h) wrap.append(el("div", { class: "help" }, f.h));
+    return wrap;
+  } else if (f.t === "points") {
+    const pts = value ?? f.d ?? [];
+    control = el("textarea", { id, spellcheck: "false", "aria-describedby": id + "h" });
+    control.value = pts.map(p => p.join(", ")).join("\n");
+  } else {
+    const isNum = ["int", "num", "pct"].includes(f.t);
+    // From a loaded configuration an absent optional value means "not given".
+    let v = value ?? (fromCfg && f.opt ? "" : (f.d ?? ""));
+    if (f.t === "pct" && v !== "" && v !== undefined && v !== null) v = +(v * 100).toFixed(4);
+    const input = el("input", {
+      // Text with a numeric keypad: accepts "1,5" as well as "1.5".
+      id, type: "text", inputmode: isNum ? (f.t === "int" ? "numeric" : "decimal") : null,
+      "data-min": f.min ?? (isNum && f.t !== "num" ? 0 : null),
+      placeholder: f.opt ? "optional" : null, "aria-describedby": f.h ? id + "h" : null,
+    });
+    input.value = v ?? "";
+    const unit = f.t === "pct" ? "%" : f.u;
+    control = el("div", { class: "input" }, input, unit ? el("span", { class: "unit" }, unit) : null);
+  }
+  wrap.append(label, control);
+  if (f.h) wrap.append(el("div", { class: "help", id: id + "h" }, f.h));
+  return wrap;
+}
+
+function listItemNode(sec, values, index) {
+  const item = el("div", { class: "list-item" });
+  const head = el("div", { class: "list-item-head" },
+    el("span", {}, `${sec.title.replace(/s?\s*\(.*$/, "").replace(/s$/, "")} ${index + 1}`),
+    el("button", { type: "button", class: "link", onclick: () => { item.remove(); renumber(sec); onChange(); }, "aria-label": "Remove" }, "Remove"));
+  item.append(head);
+  for (const f of sec.item) item.append(fieldNode(f, values ? values[f.k] : undefined, !!values));
+  return item;
+}
+
+function renumber(sec) {
+  const list = $(`.list[data-list="${sec.list}"]`);
+  const items = [...list.querySelectorAll(":scope > .list-item")];
+  items.forEach((it, i) => { it.querySelector(".list-item-head span").textContent = it.querySelector(".list-item-head span").textContent.replace(/\d+$/, i + 1); });
+  const add = list.parentElement.querySelector(".add-item");
+  const removeButtons = list.querySelectorAll(".list-item-head .link");
+  removeButtons.forEach(b => { b.hidden = items.length <= (sec.min || 0); });
+  add.hidden = false;
+}
+
+function renderForm(cfg) {
+  const mod = MODULES[current];
+  const form = $("#form");
+  form.replaceChildren();
+  for (const sec of mod.sections) {
+    const fs = el("fieldset");
+    if (sec.toggle) {
+      const prefix = sec.fields[0].k.split(".")[0];
+      const on = cfg ? getPath(cfg, prefix) !== undefined : !!sec.on;
+      const id = "t" + (++uid);
+      const box = el("input", { type: "checkbox", id, "data-toggle": prefix });
+      box.checked = on;
+      box.addEventListener("change", () => { fs.classList.toggle("off", !box.checked); onChange(); });
+      fs.append(el("legend", {}, el("label", { for: id }, box, sec.title)));
+      if (!on) fs.classList.add("off");
+    } else {
+      fs.append(el("legend", {}, sec.title));
+    }
+    if (sec.list) {
+      const list = el("div", { class: "list", "data-list": sec.list });
+      const values = cfg ? (getPath(cfg, sec.list) || []) : [Object.fromEntries(sec.item.map(f => [f.k, f.d]))];
+      values.forEach((v, i) => list.append(listItemNode(sec, v, i)));
+      fs.append(list, el("button", { type: "button", class: "btn add-item", onclick: () => {
+        list.append(listItemNode(sec, null, list.children.length)); renumber(sec); onChange();
+        list.lastElementChild.querySelector("input, select, textarea").focus();
+      } }, "+ " + sec.addLabel));
+      form.append(fs);
+      renumber(sec);
+      continue;
+    }
+    for (const f of sec.fields) fs.append(fieldNode(f, cfg ? getPath(cfg, f.k) : undefined, !!cfg));
+    form.append(fs);
+  }
+  applyVisibility();
+}
+
+function applyVisibility() {
+  for (const node of document.querySelectorAll(".field[data-show]")) {
+    const [key, eq] = JSON.parse(node.dataset.show);
+    const ctl = document.querySelector(`.field[data-key="${key}"] select, .field[data-key="${key}"] input`);
+    node.hidden = !(ctl && ctl.value === eq);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reading the form → configuration, with inline validation
+// ---------------------------------------------------------------------------
+function readField(node) {
+  const type = node.dataset.type;
+  const err = node.querySelector(".err");
+  if (err) err.remove();
+  node.classList.remove("invalid");
+  const fail = (msg) => { node.classList.add("invalid"); node.append(el("div", { class: "err", role: "alert" }, msg)); throw new Error(msg); };
+  if (type === "bool") return node.querySelector("input").checked;
+  if (type === "select") return node.querySelector("select").value;
+  if (type === "points") {
+    const lines = node.querySelector("textarea").value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (lines.length < 2) fail("Give at least two points");
+    return lines.map((line, i) => {
+      const nums = line.split(/[\s,;]+/).filter(Boolean).map(Number);
+      if (nums.length !== 2 || nums.some(Number.isNaN)) fail(`Line ${i + 1}: write two numbers, e.g. "40, 54"`);
+      return nums;
+    });
+  }
+  const raw = node.querySelector("input").value.trim();
+  if (raw === "") {
+    if (node.dataset.opt) return undefined;
+    fail("Required");
+  }
+  if (type === "text") return raw;
+  const v = Number(raw.replace(",", "."));
+  if (Number.isNaN(v)) fail("Enter a number");
+  const min = node.querySelector("input").getAttribute("data-min");
+  if (min !== null && v < Number(min)) fail(`Must be at least ${min}`);
+  if (type === "int" && !Number.isInteger(v)) fail("Enter a whole number");
+  return type === "pct" ? v / 100 : v;
+}
+
+function readForm() {
+  const cfg = {};
+  let ok = true;
+  const mod = MODULES[current];
+  const fieldsets = [...$("#form").children];
+  mod.sections.forEach((sec, i) => {
+    const fs = fieldsets[i];
+    if (sec.toggle && fs.classList.contains("off")) return;
+    if (sec.list) {
+      const items = [];
+      for (const item of fs.querySelectorAll(".list-item")) {
+        const obj = {};
+        for (const node of item.querySelectorAll(".field")) {
+          try { const v = readField(node); if (v !== undefined) obj[node.dataset.key] = v; } catch { ok = false; }
+        }
+        items.push(obj);
+      }
+      setPath(cfg, sec.list, items);
+      return;
+    }
+    for (const node of fs.querySelectorAll(":scope > .field")) {
+      if (node.hidden) continue;
+      try { const v = readField(node); if (v !== undefined) setPath(cfg, node.dataset.key, v); } catch { ok = false; }
+    }
+  });
+  return ok ? cfg : null;
+}
+
+// ---------------------------------------------------------------------------
+// Calculation and results
+// ---------------------------------------------------------------------------
+let timer = null, seq = 0, lastReport = "";
+
+function setStatus(kind, text) {
+  const s = $("#status");
+  s.className = "status " + kind;
+  $("#status-text").textContent = text;
+}
+
+function onChange() {
+  applyVisibility();
+  clearTimeout(timer);
+  timer = setTimeout(calculate, 350);
+}
+
+async function calculate() {
+  const cfg = readForm();
+  if (!cfg) { setStatus("error", "Fix the highlighted fields"); return; }
+  store.set("cfg:" + current, cfg);
+  const mine = ++seq;
+  setStatus("busy", "Calculating…");
+  try {
+    const res = await fetch("/api/" + current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg) });
+    const data = await res.json();
+    if (mine !== seq) return;  // a newer calculation is on its way
+    if (!res.ok) {
+      $("#error").replaceChildren(el("div", { class: "alert bad", role: "alert" }, el("h3", {}, "These inputs cannot be calculated"), el("div", {}, data.error)));
+      setStatus("error", "Check the inputs");
+      return;
+    }
+    $("#error").replaceChildren();
+    showResult(data);
+    setStatus("", "Updated " + new Date().toLocaleTimeString());
+  } catch (e) {
+    if (mine !== seq) return;
+    $("#error").replaceChildren(el("div", { class: "alert bad", role: "alert" }, el("h3", {}, "No connection to hydrokit"), el("div", {}, "Is `hydrokit gui` still running in the terminal?")));
+    setStatus("error", "Server not reachable");
+  }
+}
+
+function showResult(data) {
+  $("#cards").replaceChildren(...data.summary.map(c =>
+    el("div", { class: "card " + (c.status || "") }, el("div", { class: "label" }, c.label), el("div", { class: "value" }, c.value))));
+  $("#warnings").replaceChildren(...(data.warnings.length
+    ? [el("div", { class: "alert warn" }, el("h3", {}, `⚠ ${data.warnings.length} warning${data.warnings.length > 1 ? "s" : ""}`),
+        el("ul", {}, ...data.warnings.map(w => el("li", {}, w))))]
+    : []));
+  lastReport = data.report;
+  // Warnings already sit in the box above the report: do not repeat them.
+  const body = data.report.split(/\n## Warnings\n/)[0];
+  $("#report").innerHTML = markdown(body);
+}
+
+// Minimal Markdown for the reports: headings, tables, lists, bold, code.
+function markdown(md) {
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>");
+  const out = []; const lines = md.split("\n"); let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      const buf = []; i++;
+      while (i < lines.length && !lines[i].startsWith("```")) buf.push(esc(lines[i++]));
+      out.push("<pre>" + buf.join("\n") + "</pre>"); i++; continue;
+    }
+    if (/^#{1,3} /.test(line)) { const n = line.match(/^#+/)[0].length; out.push(`<h${n + 1}>${inline(line.slice(n + 1))}</h${n + 1}>`); i++; continue; }
+    if (line.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = r => r.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const body = rows.filter(r => !/^\|[\s:|-]+\|$/.test(r));
+      out.push("<table><thead><tr>" + cells(body[0]).map(c => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>" +
+        body.slice(1).map(r => "<tr>" + cells(r).map(c => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") + "</tbody></table>");
+      continue;
+    }
+    if (/^(\s*)(- |\d+\. )/.test(line)) {
+      const ordered = /^\d+\. /.test(line);
+      const items = [];
+      while (i < lines.length && /^(\s*)(- |\d+\. )/.test(lines[i])) {
+        const sub = /^\s+/.test(lines[i]);
+        items.push(`<li${sub ? ' class="sub" style="margin-left:18px"' : ""}>${inline(lines[i].replace(/^\s*(- |\d+\. )/, ""))}</li>`);
+        i++;
+      }
+      out.push((ordered ? "<ol>" : "<ul>") + items.join("") + (ordered ? "</ol>" : "</ul>"));
+      continue;
+    }
+    if (line.trim() === "") { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() !== "" && !/^(#|\||- |\d+\. |```)/.test(lines[i])) para.push(lines[i++]);
+    out.push("<p>" + inline(para.join(" ")) + "</p>");
+  }
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// TOML export (the same format as the example files)
+// ---------------------------------------------------------------------------
+function toToml(obj) {
+  const val = v => typeof v === "string" ? JSON.stringify(v) : Array.isArray(v) ? "[" + v.map(val).join(", ") + "]" : typeof v === "boolean" ? String(v) : String(v);
+  const isTable = v => v && typeof v === "object" && !Array.isArray(v);
+  const isTableArray = v => Array.isArray(v) && v.length && v.every(isTable);
+  const lines = [];
+  const emit = (o, path) => {
+    for (const [k, v] of Object.entries(o)) if (!isTable(v) && !isTableArray(v)) lines.push(`${k} = ${val(v)}`);
+    for (const [k, v] of Object.entries(o)) if (isTable(v)) { lines.push("", `[${path ? path + "." : ""}${k}]`); emit(v, (path ? path + "." : "") + k); }
+    for (const [k, v] of Object.entries(o)) if (isTableArray(v)) for (const item of v) { lines.push("", `[[${path ? path + "." : ""}${k}]]`); emit(item, (path ? path + "." : "") + k); }
+  };
+  emit(obj, "");
+  return lines.join("\n").trim() + "\n";
+}
+
+// ---------------------------------------------------------------------------
+// Tabs, examples, toolbar
+// ---------------------------------------------------------------------------
+let examples = {};
+
+function selectModule(name, focus = false) {
+  current = name;
+  for (const b of document.querySelectorAll("#tabs button")) b.setAttribute("aria-selected", String(b.dataset.module === name));
+  const mod = MODULES[name];
+  $("#module-title").textContent = mod.title;
+  $("#module-sub").textContent = mod.sub;
+  const sel = $("#example-select");
+  sel.replaceChildren(...(examples[name] || []).map(e => el("option", { value: e }, e.replace(/_/g, " "))));
+  $("#load-example").disabled = !(examples[name] || []).length;
+  sel.hidden = !(examples[name] || []).length;
+  $("#cards").replaceChildren(); $("#warnings").replaceChildren(); $("#error").replaceChildren();
+  $("#report").innerHTML = '<p class="empty">Calculating…</p>';
+  renderForm(store.get("cfg:" + name));
+  store.set("module", name);
+  history.replaceState(null, "", "#" + name);
+  if (focus) $("#form input, #form select")?.focus();
+  calculate();
+}
+
+async function loadExample() {
+  const name = $("#example-select").value;
+  const res = await fetch(`/api/example/${current}/${name}`);
+  if (!res.ok) return;
+  renderForm(await res.json());
+  calculate();
+}
+
+function init() {
+  const tabs = $("#tabs");
+  for (const [name, mod] of Object.entries(MODULES)) {
+    tabs.append(el("button", { type: "button", role: "tab", "data-module": name, onclick: () => selectModule(name, true) }, mod.tab));
+  }
+  $("#form").addEventListener("input", onChange);
+  $("#form").addEventListener("change", onChange);
+  $("#load-example").addEventListener("click", loadExample);
+  $("#reset").addEventListener("click", () => { store.set("cfg:" + current, null); renderForm(null); calculate(); });
+  $("#copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(lastReport); setStatus("", "Report copied"); } catch { setStatus("error", "Copy not allowed by the browser"); }
+  });
+  $("#download").addEventListener("click", () => {
+    const cfg = readForm();
+    if (!cfg) { setStatus("error", "Fix the highlighted fields first"); return; }
+    const a = el("a", { href: URL.createObjectURL(new Blob([toToml(cfg)], { type: "text/plain" })), download: `${current}.toml` });
+    document.body.append(a); a.click(); a.remove();
+  });
+  $("#print").addEventListener("click", () => window.print());
+  fetch("/api/examples").then(r => r.json()).then(e => { examples = e; }).catch(() => {}).finally(() => {
+    const start = location.hash.slice(1) in MODULES ? location.hash.slice(1) : (store.get("module") in MODULES ? store.get("module") : "house");
+    selectModule(start);
+  });
+}
+init();
+</script>
+</body>
+</html>
