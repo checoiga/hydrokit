@@ -30,7 +30,8 @@ depth_m = 0.25
 
 [rules]                      # optional; these are the defaults
 dose_factor = 1.0            # dose ≥ manual dose × this
-min_impact_bar = 0.0         # extra force target; the hand lance value is always the floor
+min_impact_bar = 0.0         # force needed at the farthest surface; 0 = not a rule
+impact_factor = 0.0          # impact ≥ this × hand lance peak; 0 = not a rule
 overlap = 0.3                # at the nearest distance
 rotary = false
 nozzle_types = "flat"        # conventional quick-connect tips only
