@@ -74,7 +74,8 @@ class Brief:
     rotary: bool = False  # include rotary (turbo) nozzles in the recommendation (only if you can buy them)
     nozzle_types: str = "all"  # "all", "flat" (any conventional tip), "rotary", or one angle: "15", "25", "40", "65"
     size: float | None = None  # force one tip size (US gal/min at 4000 psi); None = choose
-    bar_mode: str = "auto"  # "auto", "fixed" or "oscillating"
+    bar_mode: str = "fixed"  # "fixed" (rigid pipes), "oscillating" or "auto" (try both)
+    max_bars: int = 4  # total number of bars, both sides together
     max_size: float = 10.0  # largest tip size considered
     optimise: str = "water"  # "water": least flow (less to recirculate and treat); "power": least energy
     oscillation_stroke_m: float = 0.25  # also try oscillating bars with this stroke; 0 = fixed only
@@ -101,6 +102,8 @@ class Brief:
             raise ValueError("optimise must be 'water' or 'power'")
         if self.nozzle_types not in NOZZLE_TYPES:
             raise ValueError(f"nozzle_types must be one of {NOZZLE_TYPES}")
+        if self.max_bars < self.sides:
+            raise ValueError("Need at least one bar per side")
         if self.bar_mode not in BAR_MODES:
             raise ValueError(f"bar_mode must be one of {BAR_MODES}")
         if self.size is not None and self.size <= 0:
@@ -109,7 +112,7 @@ class Brief:
     @property
     def restricted(self) -> bool:
         """True if the user narrowed the choice (nozzle type, size or bar mode)."""
-        return self.nozzle_types != "all" or self.size is not None or self.bar_mode != "auto"
+        return self.nozzle_types != "all" or self.size is not None
         if self.dose_factor <= 0:
             raise ValueError("dose_factor must be positive")
 
@@ -184,18 +187,27 @@ def _faces(brief: Brief) -> list[str]:
     return ["side A", "side B"] if brief.sides == 2 else ["front"]
 
 
+def bars_per_side(brief: Brief) -> int:
+    return max(1, brief.max_bars // brief.sides)
+
+
 def _bar_plan(brief: Brief, tilt: float | None) -> list[tuple[str, float, float]]:
-    """(label, tilt along travel, tilt along the bar) for one face."""
+    """(label, tilt along travel, tilt along the bar) for one face, within max_bars."""
+    n = bars_per_side(brief)
     if tilt is None:
+        if n == 1:
+            return [("straight", 0.0, 0.0)]
         return [("first rinse, 30° against travel", -30.0, 0.0), ("final rinse, straight", 0.0, 0.0)]
     t = float(tilt)
-    return [
-        ("straight", 0.0, 0.0),
-        (f"{t:g}° against travel", -t, 0.0),
-        (f"{t:g}° with travel", t, 0.0),
-        (f"{t:g}° toward bar end A", 0.0, -t),
-        (f"{t:g}° toward bar end B", 0.0, t),
-    ]
+    plans = {
+        1: [("straight", 0.0, 0.0)],
+        2: [(f"{t:g}° against travel", -t, 0.0), (f"{t:g}° with travel", t, 0.0)],
+        3: [(f"{t:g}° against travel", -t, 0.0), ("straight", 0.0, 0.0), (f"{t:g}° with travel", t, 0.0)],
+        4: [(f"{t:g}° against travel", -t, 0.0), (f"{t:g}° with travel", t, 0.0),
+            (f"{t:g}° toward bar end A", 0.0, -t), (f"{t:g}° toward bar end B", 0.0, t)],
+    }
+    full = [("straight", 0.0, 0.0)] + plans[4]
+    return plans.get(n, full)
 
 
 def _osc_count(brief: Brief) -> int:
@@ -235,7 +247,7 @@ def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
     """Smallest tilt that reaches every cavity surface, at both distances."""
     if brief.cavity is None:
         return None, []
-    nz = nozzles.pressure_washer(f"{fan:02d}030")
+    nz = nozzles.pressure_washer(f"{fan:02d}030") if fan else nozzles.rotary("030", 20.0)
     limit = brief.cavity.max_tilt_full_wall_deg + 5.0
     for t in CAVITY_TILTS:
         if t > limit:
@@ -249,8 +261,9 @@ def _cavity_tilt(brief: Brief, fan: int) -> tuple[float | None, list[str]]:
         if ok:
             return float(t), []
     t = float(min(CAVITY_TILTS, key=lambda x: abs(x - brief.cavity.max_tilt_full_wall_deg)))
-    return t, [f"With {fan}° fans no tilt reaches every cavity surface; {t:g}° gets closest. "
-               "Consider oscillating bars or a closer stand-off."]
+    st = _station(brief, nz, 10.0, t, brief.distance_min_m, None, True)
+    missed = [f"{c.surface} {c.coverage:.0%}" for c in station._cavity(st, 10.0) if c.coverage < 0.95]
+    return t, [f"pocket not fully reached ({', '.join(missed)})"]
 
 
 def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pipe:
@@ -267,7 +280,7 @@ def supply_pipe(brief: Brief, flow_lpm: float, max_velocity: float = 3.0) -> Pip
 
 
 def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
-            osc: bool = False) -> Option:
+            osc: bool = False, cavity_miss: list[str] | None = None) -> Option:
     nz = _nozzle(fam, size)
     st = _station(brief, nz, p, tilt, brief.distance_min_m, None, False, osc)
     q = sum(b.flow_lpm for b in station.evaluate(st).bars)
@@ -281,7 +294,7 @@ def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
             path = brief.distance_max_m / math.cos(math.radians(tilt)) + brief.cavity.depth_m
         cav_imp = impact.peak_impact_bar(nz, p, path)
     dose = min(f.dose_l_per_m2 for f in r.faces)
-    reasons = []
+    reasons = list(cavity_miss or [])
     if dose < brief.target_dose * 0.999:
         reasons.append(f"dose {dose:.1f} < {brief.target_dose:.1f} L/m²")
     if far < brief.target_impact:
@@ -333,8 +346,7 @@ def design(brief: Brief) -> Design:
     options: list[Option] = []
     for fam in families:
         spread = 20 if fam.startswith("turbo") else int(fam)
-        tilt, n = _cavity_tilt(brief, spread)
-        notes += [x.replace(f"{spread}° fans", _family_name(fam)) for x in n]
+        tilt, cav_miss = _cavity_tilt(brief, 0 if fam.startswith("turbo") else spread)
         modes = {"fixed": [False], "oscillating": [True]}.get(
             brief.bar_mode, [False] + ([True] if brief.oscillation_stroke_m > 0 else []))
         for osc in modes:
@@ -364,7 +376,7 @@ def design(brief: Brief) -> Design:
             for bad, _, _, p, size in screened[:12]:
                 if bad:
                     break
-                opt = _option(brief, fam, size, p, tilt, osc)
+                opt = _option(brief, fam, size, p, tilt, osc, cav_miss)
                 if opt.passes:
                     chosen = opt
                     break
@@ -374,7 +386,7 @@ def design(brief: Brief) -> Design:
                 nz_q = {size: _nozzle(fam, size).flow(top) for size in sizes}
                 size = next((sz for sz in sizes if per_face * nz_q[sz] / area_rate >= brief.target_dose * 0.999),
                             sizes[-1])
-                chosen = _option(brief, fam, size, top, tilt, osc)
+                chosen = _option(brief, fam, size, top, tilt, osc, cav_miss)
             options.append(chosen)
     passing = [o for o in options if o.passes]
     best = min(passing, key=lambda o: o.score, default=None)
@@ -383,7 +395,7 @@ def design(brief: Brief) -> Design:
                      "move the bars closer, allow a higher pump pressure or lower the impact target.")
     rec = None
     if brief.restricted:
-        free = replace(brief, nozzle_types="all", size=None, bar_mode="auto")
+        free = replace(brief, nozzle_types="all", size=None)
         rec = design(free).best
     return Design(brief, best, options, best.result.station.pipe if best else None, notes, rec)
 
@@ -424,6 +436,8 @@ def from_dict(cfg: dict) -> Brief:
         kw["nozzle_types"] = str(rules["nozzle_types"])
     if rules.get("size") not in (None, "", "auto", 0):
         kw["size"] = float(rules["size"])
+    if bars.get("max_bars"):
+        kw["max_bars"] = int(bars["max_bars"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
     for key in ("dose_factor", "min_impact_bar", "overlap", "min_size", "max_size", "energy_factor",
@@ -519,8 +533,9 @@ def render(d: Design) -> str:
     lines += [
         "",
         ("" if o.oscillating or o.family.startswith("turbo") else
-         "Turn flat fans about 10° about the bar axis so neighbouring fans do not collide. ")
-        + "\"Against travel\" points the jet toward the incoming part; \"toward bar end\" tilts it along the bar.",
+         "Turn flat fans about 10° about the bar axis so neighbouring fans do not collide; "
+         "the fan lies along the bar, which is what reaches the pocket's end walls. ")
+        + "\"Against travel\" points the jet toward the incoming part.",
         "",
         "## Checks",
         "| Check | Automatic | By hand | Target |",
