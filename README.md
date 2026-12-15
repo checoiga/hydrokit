@@ -294,8 +294,11 @@ Rules:
   than the hand lance gives (and `min_impact_bar`, if set);
 * pocket walls and bottom reached: bars tilted along travel and along the bar,
   with the smallest tilt that works;
-* oscillating bars only if the drive needs ≤ 30 strokes/min, and they must save
-  enough power to justify moving parts;
+* rigid, fixed bars by default, and no more than `max_bars` in total (4 by
+  default, in `[bars]`); with two bars per side they are tilted against and
+  with travel, and the fan opens along the bar to reach the pocket's end walls;
+* oscillating bars only if `bar_mode` allows them and the drive needs ≤ 30
+  strokes/min;
 * bars and supply pipe sized for ≤ 5 % flow difference and ≤ 3 m/s.
 
 The answer lists the nozzle code and quantity, nozzles per bar, the angle of
