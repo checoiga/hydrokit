@@ -346,6 +346,7 @@ const MODULES = {
         { k: "rules.min_impact_bar", l: "Minimum impact, farthest surface", t: "num", u: "bar", d: 0, h: "0 = not a rule" },
         { k: "rules.impact_factor", l: "Impact vs hand lance", t: "num", u: "×", d: 1, h: "1 = hit as hard as the lance; 0 = not a rule. Enter the lance's real tip angle" },
         { k: "rules.impact_safety_pct", l: "Safety margin on jet force", t: "num", u: "%", d: 0, h: "Nozzles must hit this % harder than the hand lance (10 = 10 % more force). 0 = same force" },
+        { k: "rules.impact_max_pct", l: "Maximum margin on jet force", t: "num", u: "%", d: 0, h: "Upper limit: nozzles may hit at most this % harder than the lance (30 = no more than 30 %). 0 = no limit" },
         { k: "rules.min_nozzle_pressure_bar", l: "Minimum nozzle pressure", t: "num", u: "bar", d: 10, h: "Jet speed for thick grease: irrigation ~3 bar failed, washer 110 bar works. Adjust after a test" },
         { k: "rules.max_overspray", l: "Water allowed off the part", t: "pct", d: 0.1, h: "Fans that spray past the part edges waste water" },
         { k: "rules.air_attenuation_m", l: "Force lost in air (λ)", t: "num", u: "m", d: 3, h: "Force × e^(−distance/λ). Replaced by the second test when you enter it" },
