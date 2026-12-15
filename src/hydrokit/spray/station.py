@@ -21,6 +21,7 @@ from pathlib import Path
 import math
 
 from hydrokit.spray import cavity as cav_mod
+from hydrokit.spray import manifold
 from hydrokit.hydraulics import power, pumps, thermal
 from hydrokit.spray import coverage, impact, nozzles
 from hydrokit.spray.nozzles import Nozzle
@@ -39,6 +40,10 @@ class Bar:
     count: int | None = None  # None = choose automatically
     oscillating: bool = False  # bar moves along its length so few nozzles cover the gaps
     cross_tilt_deg: float = 0.0  # tilt along the bar, to reach cavity walls facing the bar ends
+    feed: str = "end"  # where the bar pipe is fed: "end" or "center"
+    schedule: str = "40"  # pipe schedule for the bar: "40" or "80" (thicker wall)
+    bar_diameter_mm: float | None = None  # check a given bar; None = choose the size
+    end_allowance_m: float = 0.05  # pipe beyond the end nozzles (caps, fittings)
 
 
 @dataclass
@@ -96,6 +101,8 @@ class BarResult:
     flow_per_nozzle_lpm: float
     impact_per_nozzle_n: float
     peak_impact_bar: float  # on the part face, at distance / cos(tilt)
+    pipe: manifold.ManifoldResult | None = None
+    bar_length_m: float = 0.0
 
     @property
     def flow_lpm(self) -> float:
@@ -194,6 +201,18 @@ def evaluate(st: Station) -> StationResult:
         heat_once = thermal.heating_power_kw(point.flow_lpm, dt)
         heat_recirc = thermal.recirculated_heating_kw(point.flow_lpm, st.makeup_fraction, dt)
 
+    for br in bar_results:
+        n = br.layout.nozzle_count
+        br.bar_length_m = (n - 1) * br.layout.spacing_m + 2 * br.bar.end_allowance_m
+        if br.flow_per_nozzle_lpm > 0:
+            k = br.bar.nozzle.k
+            if br.bar.bar_diameter_mm:
+                br.pipe = manifold.solve(k, n, br.layout.spacing_m, br.bar.bar_diameter_mm,
+                                         br.flow_per_nozzle_lpm, br.bar.feed)
+            else:
+                br.pipe = manifold.size(k, n, br.layout.spacing_m, br.flow_per_nozzle_lpm,
+                                        br.bar.feed, br.bar.schedule)
+
     cavity_results = _cavity(st, p_noz) if st.cavity is not None else []
 
     result = StationResult(
@@ -261,6 +280,18 @@ def _warnings(r: StationResult) -> list[str]:
     if r.point.flow_lpm == 0:
         out.append("The pump cannot reach the pressure the system needs: no flow.")
     for br in r.bars:
+        if br.pipe is not None:
+            out += [f"{br.bar.label}: {w}" for w in br.pipe.warnings]
+            if br.bar.bar_diameter_mm and br.pipe.flow_variation > 0.05:
+                out.append(
+                    f"{br.bar.label}: the {br.bar.bar_diameter_mm:g} mm bar gives {br.pipe.flow_variation:.0%} "
+                    "difference between nozzles (aim for ≤ 5 %)."
+                )
+            if br.bar.bar_diameter_mm and br.pipe.inlet_velocity_m_s > 5.0:
+                out.append(
+                    f"{br.bar.label}: {br.pipe.inlet_velocity_m_s:.1f} m/s at the bar inlet is high "
+                    "(noise, erosion): use a larger bar or feed it in the centre."
+                )
         if br.layout.nozzle_count > 1 and br.layout.overlap_fraction < 0 and not br.bar.oscillating:
             out.append(
                 f"{br.bar.label}: gaps of {-br.layout.overlap_fraction * br.layout.footprint_width_m * 100:.1f} cm "
@@ -378,6 +409,10 @@ def from_dict(cfg: dict) -> Station:
             tilt_deg=float(b.get("tilt_deg", 0.0)),
             overlap=float(b.get("overlap", 0.3)),
             count=int(b["count"]) if "count" in b else None,
+            feed=b.get("feed", "end"),
+            schedule=str(b.get("schedule", "40")),
+            bar_diameter_mm=float(b["bar_diameter_mm"]) if b.get("bar_diameter_mm") else None,
+            end_allowance_m=float(b.get("end_allowance_m", 0.05)),
             oscillating=bool(b.get("oscillating", False)),
             cross_tilt_deg=float(b.get("cross_tilt_deg", 0.0)),
         )
@@ -437,6 +472,27 @@ def report(r: StationResult) -> str:
                 else f"overlap {lay.overlap_fraction:.0%}" + (", oscillating" if br.bar.oscillating else "")
             )
         )
+        if br.pipe is not None:
+            first = br.layout.footprint_width_m / 2
+            size = (f"{br.pipe.nominal} sch {br.bar.schedule} ({br.pipe.diameter_mm:g} mm)"
+                    if br.pipe.nominal else f"{br.pipe.diameter_mm:g} mm")
+            lines.append(
+                f"  - bar pipe {size}, {br.bar.feed}-fed, length {br.bar_length_m * 100:.0f} cm; "
+                f"first and last nozzle {first * 100:.1f} cm inside the part edges"
+                + (f" (aimed {br.bar.cross_tilt_deg:+.0f}° along the bar: shift the bar "
+                   f"{br.bar.distance_m * math.tan(math.radians(abs(br.bar.cross_tilt_deg))) * 100:.0f} cm)"
+                   if br.bar.cross_tilt_deg else "")
+            )
+            lines.append(
+                f"  - inlet {br.pipe.inlet_flow_lpm:.1f} L/min at {br.pipe.inlet_velocity_m_s:.1f} m/s, "
+                f"{br.pipe.pressure_drop_bar:.2f} bar lost along the bar, "
+                f"{br.pipe.flow_variation:.1%} flow difference between nozzles"
+            )
+            if br.bar.oscillating and br.layout.nozzle_count > 1:
+                lines.append(
+                    f"  - oscillation stroke ≥ {br.layout.spacing_m * 100:.0f} cm (one nozzle spacing) so each "
+                    "nozzle reaches where the next one starts"
+                )
         lines.append(
             f"  - {br.flow_per_nozzle_lpm:.2f} L/min, {br.impact_per_nozzle_n:.1f} N per nozzle, "
             f"peak impact {br.peak_impact_bar:.3f} bar on the face"
