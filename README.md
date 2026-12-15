@@ -274,9 +274,18 @@ depth_m = 0.25
 hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml --station-out my_station.toml
 ```
 
-It tries flat fans (15°, 25°, 40°, 65°) and rotary nozzles, on fixed and on
-oscillating bars, at every stock size and pressure up to the pump limit, and
-keeps the layout with the least power that meets every rule:
+It tries the usual quick-connect flat-fan tips (15° yellow, 25° green, 40°
+white, 65° black) and rotary nozzles, on fixed and on oscillating bars, at
+every stock size and pressure up to the pump limit, and keeps the layout with
+the least water (then the least power) that meets every rule. You can
+narrow the choice to what your supplier has: `nozzle_types` ("flat" for any
+conventional tip, "15"/"25"/"40"/"65" for one angle, "rotary"), `size` (one tip
+size) and `bar_mode` ("fixed" or "oscillating"). Everything is recalculated for
+that choice and hydrokit's own recommendation is still shown next to it, with a
+table of the other sizes of the chosen nozzle at the design pressure. In the
+browser these are the menus under **Nozzles** in the Rinse designer tab.
+
+Rules:
 
 * water dose per face ≥ the manual dose (L/m²) × `dose_factor`;
 * nozzle spacing set at the nearest distance, 30 % overlap;
