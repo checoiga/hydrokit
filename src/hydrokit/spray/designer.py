@@ -78,6 +78,7 @@ class Brief:
     min_impact_bar: float = 0.0  # force needed at the farthest surface, if the soil needs it
     impact_factor: float = 1.0  # impact ≥ this × the hand lance peak (use the lance's real tip); 0 = not a rule
     impact_safety_pct: float = 0.0  # extra force over the lance, in %: 10 = nozzles hit 10 % harder
+    impact_max_pct: float = 0.0  # upper limit over the lance, in %: 30 = at most 30 % harder; 0 = no limit
     min_nozzle_pressure_bar: float = 10.0  # jet speed matters for thick grease: low-pressure sprays failed in tests
     overlap: float = 0.3
     max_pump_bar: float = 150.0  # 25 bar keeps it within multistage centrifugal pumps; ~150 = pressure-washer class
@@ -126,6 +127,8 @@ class Brief:
             raise ValueError(f"pump_type must be one of {choose.PUMP_TYPES}")
         if not 0 <= self.impact_safety_pct <= 300:
             raise ValueError("impact_safety_pct must be between 0 and 300 %")
+        if self.impact_max_pct and not self.impact_safety_pct < self.impact_max_pct <= 1000:
+            raise ValueError("impact_max_pct must be above impact_safety_pct (or 0 = no limit)")
         if not 0 <= self.max_overspray < 1:
             raise ValueError("max_overspray must be in [0, 1)")
         if self.sides not in (1, 2):
@@ -151,6 +154,13 @@ class Brief:
     @property
     def target_dose(self) -> float:
         return self.manual.dose_l_per_m2 * self.dose_factor
+
+    @property
+    def target_impact_max(self) -> float | None:
+        """Highest impact allowed at the farthest surface, or None."""
+        if not self.impact_max_pct or not self.impact_factor or self.manual.peak_impact_bar <= 0:
+            return None
+        return self.manual.peak_impact_bar * self.impact_factor * (1 + self.impact_max_pct / 100)
 
     @property
     def target_impact(self) -> float:
@@ -349,6 +359,8 @@ def _option(brief: Brief, fam: str, size: float, p: float, tilt: float | None,
         reasons.append(f"dose {dose:.1f} < {brief.target_dose:.1f} L/m²")
     if far < brief.target_impact:
         reasons.append(f"impact at farthest point {far:.4f} < {brief.target_impact:.4f} bar")
+    if brief.target_impact_max is not None and far > brief.target_impact_max:
+        reasons.append(f"impact at farthest point {far:.4f} > {brief.target_impact_max:.4f} bar (too hard)")
     if cav_imp is not None and cav_imp < brief.target_impact:
         reasons.append(f"impact at cavity bottom {cav_imp:.4f} < {brief.target_impact:.4f} bar")
     energy = min(f.energy_kj_per_m2 for f in r.faces)
@@ -477,6 +489,7 @@ def _design(brief: Brief) -> Design:
                     cav = impact.peak_impact_bar(nz, p, cav_path) if cav_path else None
                     ok = (waste <= brief.max_overspray + 1e-9
                           and dose >= brief.target_dose * 0.999 and far >= brief.target_impact
+                          and (brief.target_impact_max is None or far <= brief.target_impact_max)
                           and (cav is None or cav >= brief.target_impact))
                     cost = (q * total, q * total * p) if brief.optimise == "water" else (q * total * p, q * total)
                     screened.append((not ok, cost, total, p, size))
@@ -499,6 +512,18 @@ def _design(brief: Brief) -> Design:
             options.append(chosen)
     passing = [o for o in options if o.passes]
     best = _pick(passing)
+    if best is None and brief.target_impact_max is not None:
+        # The tip sizes jump in steps: no size lands inside the window. Drop the
+        # upper limit and say so, rather than return nothing.
+        d = _design(replace(brief, impact_max_pct=0.0))
+        if d.best is not None:
+            got = (d.best.impact_far_bar / brief.manual.peak_impact_bar - 1) * 100
+            d.notes.insert(0, f"No tip size lands between +{brief.impact_safety_pct:g} % and "
+                              f"+{brief.impact_max_pct:g} % of the lance force (sizes come in steps); "
+                              f"the closest layout above the minimum is shown (+{got:.0f} %). "
+                              "Widen the window or change the bar distance.")
+            d.brief = brief
+            return d
     if best is None:
         notes.append("No layout meets every rule. Look at the reasons in the options table: "
                      "move the bars closer, allow a higher pump pressure or lower the impact target.")
@@ -562,7 +587,7 @@ def from_dict(cfg: dict) -> Brief:
         kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
-    for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
+    for key in ("dose_factor", "min_impact_bar", "impact_factor", "impact_safety_pct", "impact_max_pct", "max_overspray", "air_attenuation_m", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
                 "oscillation_stroke_m", "max_strokes_per_min"):
         if key in rules:
             kw[key] = float(rules[key])
@@ -631,7 +656,9 @@ def _render(d: Design) -> str:
         f"- Targets: dose ≥ {b.target_dose:.1f} L/m² per face"
         + (f", impact ≥ {b.target_impact:.4f} bar at the farthest surface"
            + (f" (lance × {b.impact_factor:g} + {b.impact_safety_pct:g} % safety margin)"
-              if b.impact_safety_pct and b.impact_factor else "") if b.target_impact > 0 else
+              if b.impact_safety_pct and b.impact_factor else "")
+           + (f" and ≤ {b.target_impact_max:.4f} bar (at most +{b.impact_max_pct:g} %)"
+              if b.target_impact_max is not None else "") if b.target_impact > 0 else
            " (impact shown, not a rule)") + (", every cavity surface reached" if b.cavity else ""),
         "",
     ]
@@ -670,7 +697,8 @@ def _render(d: Design) -> str:
             f"{br.layout.nozzle_count} | {br.layout.spacing_m * 100:.1f} cm | {br.bar_length_m * 100:.0f} cm | "
             f"{_pipe_name(br.pipe.diameter_mm, bar.schedule) if br.pipe else '–'} |"
         )
-    imp_target = f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required"
+    imp_target = (f"≥ {b.target_impact:.4f}" + (f", ≤ {b.target_impact_max:.4f}" if b.target_impact_max else "")
+                  if b.target_impact > 0 else "not required")
     pipes = physical_pipes(d)
     if b.pipes_per_side and len(pipes) < len(r.bars):
         lines += ["", "**Pipes to build** (the jet directions above, mounted on fewer rigid pipes):", "",
