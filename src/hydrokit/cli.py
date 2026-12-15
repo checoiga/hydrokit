@@ -6,6 +6,7 @@
     hydrokit well report examples/pumping/well_to_tank.toml
     hydrokit house report examples/building/house_three_bathrooms.toml
     hydrokit house demand --full 3 --half 1 --kitchens 1 --washers 1 --hose-bibbs 1
+    hydrokit wastewater report examples/wastewater/machining_shop.toml
     hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
     hydrokit spray compare examples/spray/*.toml
@@ -24,6 +25,7 @@ from hydrokit.hydraulics import pumps
 from hydrokit.pumping import irrigation, well
 from hydrokit.spray import impact, nozzles, station
 from hydrokit.treatment import chlorination, report
+from hydrokit.wastewater import machining
 
 
 # ---- water ------------------------------------------------------------------
@@ -99,6 +101,16 @@ def _house_demand(args: argparse.Namespace) -> int:
     print(f"{home.wsfu:.1f} wsfu → {home.intermittent_lpm:.0f} L/min intermittent"
           f" + {home.continuous_lpm:.0f} L/min continuous = {home.peak_lpm:.0f} L/min peak")
     return 0
+
+
+# ---- wastewater ---------------------------------------------------------------
+
+
+def _wastewater_report(args: argparse.Namespace) -> int:
+    name, inf, d = machining.load(args.file)
+    print(machining.render(name, inf, d))
+    ok = all(c[3] for c in machining.design(inf, d).compliance)
+    return 0 if ok or not args.strict else 1
 
 
 # ---- spray ------------------------------------------------------------------
@@ -194,6 +206,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hose-bibbs", type=int, default=0, help="hose bibbs in use at the peak")
     p.add_argument("--irrigation", type=float, default=0.0, help="irrigation at the peak, L/min")
     p.set_defaults(func=_house_demand)
+
+    ww = top.add_parser("wastewater", help="industrial wastewater to sewer").add_subparsers(dest="cmd", required=True)
+    p = ww.add_parser("report", help="machining effluent: separator, neutralisation, DAF, sludge, NOM-002 check")
+    p.add_argument("file")
+    p.add_argument("--strict", action="store_true", help="exit with 1 if a limit is exceeded")
+    p.set_defaults(func=_wastewater_report)
 
     spray = top.add_parser("spray", help="spray washing and rinsing").add_subparsers(dest="cmd", required=True)
     p = spray.add_parser("station", help="evaluate a wash/rinse station from a TOML file")
