@@ -69,7 +69,10 @@ class Step:
 
 def load(path: str | Path) -> tuple[WaterAnalysis, Design]:
     with open(path, "rb") as fh:
-        data = tomllib.load(fh)
+        return from_dict(tomllib.load(fh))
+
+
+def from_dict(data: dict) -> tuple[WaterAnalysis, Design]:
     return WaterAnalysis.from_dict(data), Design(**data.get("design", {}))
 
 
