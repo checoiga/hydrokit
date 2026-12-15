@@ -290,8 +290,9 @@ Rules:
 
 * water dose per face ≥ the manual dose (L/m²) × `dose_factor`;
 * nozzle spacing set at the nearest distance, 30 % overlap;
-* peak impact at the farthest surface and at the bottom of the pocket no lower
-  than the hand lance gives (and `min_impact_bar`, if set);
+* peak impact at the farthest surface and the pocket bottom ≥ `min_impact_bar`
+  and ≥ `impact_factor` × the hand lance's peak — both off by default, since the
+  lance's force lands on a thin stripe and the degreaser soak does the cleaning;
 * pocket walls and bottom reached: bars tilted along travel and along the bar,
   with the smallest tilt that works;
 * rigid, fixed bars by default, and no more than `max_bars` in total (4 by
