@@ -530,6 +530,7 @@ def render(d: Design) -> str:
             f"{br.layout.nozzle_count} | {br.layout.spacing_m * 100:.1f} cm | {br.bar_length_m * 100:.0f} cm | "
             f"{_pipe_name(br.pipe.diameter_mm, bar.schedule) if br.pipe else '–'} |"
         )
+    imp_target = f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required"
     if o.oscillating:
         lines += ["", f"Bars oscillate along their length: stroke ≥ "
                   f"{max(br.layout.spacing_m for br in r.bars) * 100:.0f} cm (one nozzle spacing), "
@@ -547,10 +548,10 @@ def render(d: Design) -> str:
         "|---|---|---|---|",
         f"| Water dose per face | {o.dose:.1f} L/m² | {b.manual.dose_l_per_m2:.1f} L/m² | ≥ {b.target_dose:.1f} |",
         f"| Peak impact, nearest surface | {r.bars[0].peak_impact_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | – |",
-        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | {(f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required")} |",
+        f"| Peak impact, farthest surface | {o.impact_far_bar:.3f} bar | {b.manual.peak_impact_bar:.4f} bar | {imp_target} |",
     ]
     if o.impact_cavity_bar is not None:
-        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | {(f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required")} |")
+        lines.append(f"| Peak impact, cavity bottom | {o.impact_cavity_bar:.3f} bar | – | {imp_target} |")
         lines.append(f"| Cavity bars tilt | {o.cavity_tilt_deg:g}° | – | reach every wall |")
     energy = min(f.energy_kj_per_m2 for f in r.faces)
     lines.append(f"| Jet energy per face | {energy:.1f} kJ/m² | {b.manual.energy_kj_per_m2:.1f} kJ/m² | "
