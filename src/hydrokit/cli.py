@@ -11,6 +11,7 @@
     hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
     hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml
+    hydrokit spray optimize examples/rinse_design/pallet_both_sides_with_pocket.toml
     hydrokit spray compare examples/spray/*.toml
     hydrokit spray nozzle hp:25030 --pressure 100
     hydrokit spray impact turbo:030:20 --pressure 15 --distances 10 25 50
@@ -27,7 +28,7 @@ from hydrokit.building import booster
 from hydrokit.building.fixtures import Dwelling
 from hydrokit.hydraulics import pumps
 from hydrokit.pumping import irrigation, well
-from hydrokit.spray import designer, impact, manifold, nozzles, station
+from hydrokit.spray import designer, impact, manifold, nozzles, optimize, station
 from hydrokit.treatment import chlorination, report
 from hydrokit.wastewater import machining
 
@@ -142,6 +143,24 @@ def _spray_design(args: argparse.Namespace) -> int:
     if args.station_out and d.best is not None:
         Path(args.station_out).write_text(designer.station_toml(d), encoding="utf-8")
     return 0 if d.best is not None else 1
+
+
+def _spray_optimize(args: argparse.Namespace) -> int:
+    import tomllib
+    cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+    kw = optimize.from_dict(cfg)
+    if args.distance_from is not None and args.distance_to is not None:
+        kw["distance_range"] = (args.distance_from, args.distance_to)
+    for k in ("zones", "seed", "steps"):
+        if getattr(args, k) is not None:
+            kw[k] = getattr(args, k)
+    s = optimize.search(designer.from_dict(cfg), **kw,
+                        progress=lambda n, t: print(f"  {n}: {t.point.distance_m * 100:.0f} cm, "
+                                                   f"{t.point.pipes} pipes, {t.point.bars} directions → "
+                                                   + (f"{t.shaft_kw:.1f} kW" if t.ok else "fails"),
+                                                   file=sys.stderr))
+    print(optimize.render(s))
+    return 0 if s.best is not None else 1
 
 
 def _spray_compare(args: argparse.Namespace) -> int:
@@ -263,6 +282,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("config")
     p.add_argument("--station-out", help="also write the chosen layout as a station TOML file")
     p.set_defaults(func=_spray_design)
+    p = spray.add_parser("optimize", help="search pipe distance and count for the smallest pump (multi-start)")
+    p.add_argument("config")
+    p.add_argument("--from", dest="distance_from", type=float, help="nearest pipe distance to try, m (default 0.10)")
+    p.add_argument("--to", dest="distance_to", type=float, help="farthest pipe distance to try, m (default 0.80)")
+    p.add_argument("--zones", type=int, help="distance zones, each with its own starts and descent (default 4)")
+    p.add_argument("--steps", type=int, help="descent steps per zone (default 16)")
+    p.add_argument("--seed", type=int, help="random seed; change it to check the result holds")
+    p.set_defaults(func=_spray_optimize)
     p = spray.add_parser("compare", help="compare station designs side by side")
     p.add_argument("configs", nargs="+")
     p.set_defaults(func=_spray_compare)
