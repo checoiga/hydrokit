@@ -120,7 +120,12 @@ def calc_wastewater(cfg: dict) -> dict:
 def calc_spray(cfg: dict) -> dict:
     r = station.evaluate(station.from_dict(cfg))
     bottom = next((c for c in r.cavity if c.surface == "bottom"), None)
-    cards = [
+    duty = getattr(r.station.pump, "margin", None)
+    cards = []
+    if duty is not None:
+        cards.append(_card("Pump to look for",
+                           f"{r.point.flow_lpm * (1 + duty):.0f} L/min @ {r.point.pump_pressure_bar * (1 + duty):.1f} bar", "ok"))
+    cards += [
         _card("Nozzle pressure", f"{r.point.nozzle_pressure_bar:.0f} bar"),
         _card("Flow", f"{r.point.flow_lpm:.0f} L/min"),
         _card("Motor", f"≥ {r.motor_hp:g} HP"),
