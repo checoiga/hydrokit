@@ -1,0 +1,24 @@
+# Made-up analysis of a hard, brackish well water, for illustration only.
+name = "Hypothetical hard well water"
+pH = 7.6
+temperature_c = 25
+SiO2 = 32
+TDS = 1150
+
+[ions]          # mg/L
+Ca = 140
+Mg = 38
+Na = 160
+K = 6
+Fe = 0.45
+Mn = 0.08
+HCO3 = 320
+SO4 = 310
+Cl = 210
+NO3 = 18
+
+[design]
+flow_m3h = 2.0
+hours_per_day = 20
+purpose = "purified"
+antiscalant = true

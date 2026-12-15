@@ -1,0 +1,26 @@
+# Made-up analysis of a hard well water with iron, for illustration only.
+# Goal: water fit for human use and consumption (NOM-127-SSA1-2021).
+name = "Hypothetical well — drinking water"
+pH = 7.4
+temperature_c = 24
+SiO2 = 28
+TDS = 860
+
+[ions]          # mg/L
+Ca = 150
+Mg = 42
+Na = 70
+K = 4
+Fe = 0.9
+Mn = 0.2
+HCO3 = 380
+SO4 = 220
+Cl = 95
+NO3 = 22
+
+[design]
+purpose = "potable"
+flow_m3h = 10
+hours_per_day = 18
+hardness_target = 250   # stricter than the 500 mg/L limit, for less scale
+chlorine_residual = 1.0
