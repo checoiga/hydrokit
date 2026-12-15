@@ -301,7 +301,11 @@ const MODULES = {
         { k: "bars.distance_min_m", l: "Distance to the nearest surface", t: "num", u: "m", d: 0.15, min: 0.01, h: "Sets the nozzle spacing" },
         { k: "bars.distance_max_m", l: "Distance to the farthest surface", t: "num", u: "m", d: 0.45, min: 0.01, h: "Checked for impact" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "2" },
-        { k: "rules.nozzle_types", l: "Nozzles to consider", t: "select", o: [["all", "all (flat fans and rotary)"], ["flat", "conventional tips only (15° yellow, 25° green, 40° white, 65° black)"], ["rotary", "rotary only"]], d: "all" },
+      ]},
+      { title: "Nozzles", fields: [
+        { k: "rules.nozzle_types", l: "Nozzle type", t: "select", o: [["all", "let hydrokit recommend (any type)"], ["flat", "any conventional tip"], ["15", "conventional 15° (yellow)"], ["25", "conventional 25° (green)"], ["40", "conventional 40° (white)"], ["65", "conventional 65° (black)"], ["rotary", "rotary (turbo) 20°"]], d: "all", h: "If you can't get one type, pick another: everything is recalculated" },
+        { k: "rules.size", l: "Tip size", t: "select", o: [["auto", "choose for me"], ["1.5", "1.5 (5.7 L/min at 4000 psi)"], ["2", "2 (7.6 L/min at 4000 psi)"], ["2.5", "2.5 (9.5 L/min at 4000 psi)"], ["3", "3 (11.4 L/min at 4000 psi)"], ["3.5", "3.5 (13.2 L/min at 4000 psi)"], ["4", "4 (15.1 L/min at 4000 psi)"], ["4.5", "4.5 (17.0 L/min at 4000 psi)"], ["5", "5 (18.9 L/min at 4000 psi)"], ["5.5", "5.5 (20.8 L/min at 4000 psi)"], ["6", "6 (22.7 L/min at 4000 psi)"], ["6.5", "6.5 (24.6 L/min at 4000 psi)"], ["7", "7 (26.5 L/min at 4000 psi)"], ["8", "8 (30.3 L/min at 4000 psi)"], ["9", "9 (34.1 L/min at 4000 psi)"], ["10", "10 (37.9 L/min at 4000 psi)"]], d: "auto", h: "Size = US gal/min at 4000 psi, printed on the tip (e.g. 25030 = 25°, size 3.0)" },
+        { k: "rules.bar_mode", l: "Bars", t: "select", o: [["auto", "choose for me"], ["fixed", "fixed"], ["oscillating", "oscillating"]], d: "auto" },
         { k: "rules.optimise", l: "Choose the layout with", t: "select", o: [["water", "least water (less to recirculate and treat)"], ["power", "least energy"]], d: "water" },
       ]},
       { title: "How it is done by hand", fields: [
