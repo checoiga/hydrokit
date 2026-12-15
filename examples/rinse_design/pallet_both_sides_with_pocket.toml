@@ -14,6 +14,7 @@ max_temperature_c = 40       # plastic: no hot water
 distance_min_m = 0.15        # bar to the nearest surface of the part
 distance_max_m = 0.45        # bar to the farthest surface to rinse
 sides = 2                    # bars on both sides of the conveyor
+max_bars = 4                 # total, both sides together (rigid, fixed pipes)
 
 [manual_reference]           # how it is done by hand today (hypothetical)
 pressure_bar = 110           # 1600 psi washer
@@ -35,7 +36,7 @@ rotary = false               # true only if you can buy rotary (turbo) nozzles
 nozzle_types = "all"         # "flat" = any conventional tip; "15", "25", "40", "65" = one angle; "rotary"
 optimise = "water"           # or "power"
 size = "auto"                # or force a tip size, e.g. 3.0 (code 25030)
-bar_mode = "auto"            # "fixed" or "oscillating"
+bar_mode = "fixed"           # rigid pipes; "oscillating" or "auto" if you have moving bars
 
 [pump]
 max_pressure_bar = 25        # stay within multistage centrifugal pumps
