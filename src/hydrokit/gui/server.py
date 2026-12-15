@@ -28,7 +28,7 @@ from pathlib import Path
 
 from hydrokit.building import booster
 from hydrokit.pumping import well
-from hydrokit.spray import station
+from hydrokit.spray import designer, station
 from hydrokit.treatment import report as water_report
 from hydrokit.wastewater import machining
 
@@ -39,6 +39,7 @@ EXAMPLE_FOLDERS = {
     "water": "water",
     "wastewater": "wastewater",
     "spray": "spray",
+    "rinse": "rinse_design",
 }
 
 
@@ -144,12 +145,33 @@ def calc_spray(cfg: dict) -> dict:
     return {"summary": cards, "warnings": r.warnings, "report": station.report(r)}
 
 
+def calc_rinse(cfg: dict) -> dict:
+    d = designer.design(designer.from_dict(cfg))
+    o = d.best
+    if o is None:
+        return {"summary": [_card("Result", "no layout meets the rules", "warn")],
+                "warnings": d.notes, "report": designer.render(d)}
+    r, m = o.result, d.brief.margin
+    cards = [
+        _card("Pump to look for", f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", "ok"),
+        _card("Nozzle", f"{o.code} × {o.nozzle_count}"),
+        _card("Bars", f"{len(r.bars)} {'oscillating' if o.oscillating else 'fixed'}, {r.bars[0].layout.nozzle_count} nozzles each"),
+        _card("Bar pipe", f"{r.bars[0].pipe.nominal or r.bars[0].pipe.diameter_mm} · {max(b.bar_length_m for b in r.bars) * 100:.0f} cm"),
+        _card("Supply pipe", designer._pipe_name(d.supply.diameter_mm, d.brief.schedule)),
+        _card("Dose vs by hand", f"{o.dose:.1f} vs {d.brief.manual.dose_l_per_m2:.1f} L/m²"),
+    ]
+    if o.cavity_tilt_deg is not None:
+        cards.append(_card("Pocket bars tilt", f"{o.cavity_tilt_deg:g}°"))
+    return {"summary": cards, "warnings": d.notes, "report": designer.render(d)}
+
+
 CALCULATORS = {
     "house": calc_house,
     "well": calc_well,
     "water": calc_water,
     "wastewater": calc_wastewater,
     "spray": calc_spray,
+    "rinse": calc_rinse,
 }
 
 
