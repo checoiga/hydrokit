@@ -315,6 +315,26 @@ take to the supplier**, with the other options it considered. The chosen layout
 is also written as a station file so it can be fine-tuned bar by bar. In the
 browser, use the **Rinse designer** tab.
 
+### Field calibration: how hard the jet must hit
+
+The force the rinse needs comes from a test with the hand pressure washer on
+the dirtiest part, after the normal degreaser soak:
+
+1. **Lance test.** With the usual tip (e.g. red 0°), find the farthest distance
+   at which it still cleans and the distance at which it leaves grease. Enter
+   them as `distance_m` and `fails_at_m` in `[manual_reference]`, with the
+   washer's flow and pressure. The design has to hit at least as hard as the
+   lance at the distance that cleaned.
+2. **Second test, another tip at short range** (e.g. a 65° tip that gives
+   about 17 bar at the washer's flow). Find the farthest distance at which it
+   still cleans and enter it in `[calibration_test]`. Both tests mark the same
+   threshold, so hydrokit solves the one unknown of the impact model: how fast
+   the jet loses force in air, F(x) = F₀·e^(−x/λ).
+
+Without the second test λ is assumed (3 m), and the pump can come out 2–3
+times too big or too small: with a 0° tip at 2.5 m most of the lance's force
+depends on λ. A "0°" jet is modelled as a 3° cone, a fan as a sheet 3° thick.
+
 ### Nozzle lines
 
 The designer compares three flat-spray lines (module `hydrokit.spray.lines`):
