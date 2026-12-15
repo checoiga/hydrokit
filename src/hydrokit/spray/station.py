@@ -81,7 +81,7 @@ class Station:
     coverage_m: float
     conveyor_speed_m_min: float
     bars: list[Bar]
-    pump: pumps.PumpCurve | pumps.PositiveDisplacementPump
+    pump: pumps.PumpCurve | pumps.PositiveDisplacementPump | pumps.DutyRequest
     pump_efficiency: float = 0.6
     pipe: Pipe | None = None
     static_bar: float = 0.0
@@ -159,8 +159,13 @@ def evaluate(st: Station) -> StationResult:
         layouts.append(lay)
         all_nozzles.extend([bar.nozzle] * lay.nozzle_count)
 
-    point = pumps.operating_point(st.pump, all_nozzles, st.pipe, st.static_bar)
-    p_noz = point.nozzle_pressure_bar
+    design_mode = isinstance(st.pump, pumps.DutyRequest)
+    if design_mode:
+        p_noz = st.pump.nozzle_pressure_bar
+        point = None  # set once the bar losses are known
+    else:
+        point = pumps.operating_point(st.pump, all_nozzles, st.pipe, st.static_bar)
+        p_noz = point.nozzle_pressure_bar
 
     bar_results = [
         BarResult(
@@ -191,16 +196,6 @@ def evaluate(st: Station) -> StationResult:
         for face, q in faces.items()
     ]
 
-    hyd = power.hydraulic_power_kw(point.flow_lpm, point.pump_pressure_bar)
-    shaft = power.shaft_power_kw(point.flow_lpm, point.pump_pressure_bar, st.pump_efficiency)
-    motor = power.select_motor_hp(shaft) if shaft > 0 else 0.0
-
-    heat_once = heat_recirc = None
-    if st.heating_target_c is not None:
-        dt = st.heating_target_c - st.supply_temperature_c
-        heat_once = thermal.heating_power_kw(point.flow_lpm, dt)
-        heat_recirc = thermal.recirculated_heating_kw(point.flow_lpm, st.makeup_fraction, dt)
-
     for br in bar_results:
         n = br.layout.nozzle_count
         br.bar_length_m = (n - 1) * br.layout.spacing_m + 2 * br.bar.end_allowance_m
@@ -212,6 +207,22 @@ def evaluate(st: Station) -> StationResult:
             else:
                 br.pipe = manifold.size(k, n, br.layout.spacing_m, br.flow_per_nozzle_lpm,
                                         br.bar.feed, br.bar.schedule)
+
+    if design_mode:
+        q_total = sum(br.flow_lpm for br in bar_results)
+        bar_drop = max((br.pipe.pressure_drop_bar for br in bar_results if br.pipe), default=0.0)
+        pipe_loss = st.pipe.loss_bar(q_total) if st.pipe else 0.0
+        point = pumps.OperatingPoint(q_total, p_noz + bar_drop + pipe_loss + st.static_bar, p_noz, pipe_loss)
+
+    hyd = power.hydraulic_power_kw(point.flow_lpm, point.pump_pressure_bar)
+    shaft = power.shaft_power_kw(point.flow_lpm, point.pump_pressure_bar, st.pump_efficiency)
+    motor = power.select_motor_hp(shaft) if shaft > 0 else 0.0
+
+    heat_once = heat_recirc = None
+    if st.heating_target_c is not None:
+        dt = st.heating_target_c - st.supply_temperature_c
+        heat_once = thermal.heating_power_kw(point.flow_lpm, dt)
+        heat_recirc = thermal.recirculated_heating_kw(point.flow_lpm, st.makeup_fraction, dt)
 
     cavity_results = _cavity(st, p_noz) if st.cavity is not None else []
 
@@ -386,9 +397,11 @@ def _warnings(r: StationResult) -> list[str]:
 # ---- loading ----------------------------------------------------------------
 
 
-def _pump_from_dict(d: dict) -> pumps.PumpCurve | pumps.PositiveDisplacementPump:
+def _pump_from_dict(d: dict) -> pumps.PumpCurve | pumps.PositiveDisplacementPump | pumps.DutyRequest:
     kind = d.get("kind", "curve")
     name = d.get("name", kind)
+    if kind == "design":
+        return pumps.DutyRequest(float(d["nozzle_pressure_bar"]), float(d.get("margin", 0.10)))
     if kind == "curve":
         if "points_lpm_bar" in d:
             return pumps.PumpCurve(name, [tuple(p) for p in d["points_lpm_bar"]])
@@ -498,6 +511,27 @@ def report(r: StationResult) -> str:
             f"peak impact {br.peak_impact_bar:.3f} bar on the face"
         )
     lines.append("")
+    if isinstance(st.pump, pumps.DutyRequest):
+        m = st.pump.margin
+        q, p = r.point.flow_lpm, r.point.pump_pressure_bar
+        q_ask, p_ask = q * (1 + m), p * (1 + m)
+        lines += [
+            "## Pump to look for",
+            f"- **Flow: {q_ask:.1f} L/min** ({q_ask / 3.78541:.1f} gpm, {q_ask * 0.06:.2f} m³/h)",
+            f"- **Pressure: {p_ask:.1f} bar** ({p_ask * 14.5038:.0f} psi, {p_ask * 10.2:.0f} m of head) at the pump outlet",
+            f"- Includes a {m:.0%} margin over the calculated {q:.1f} L/min at {p:.1f} bar: "
+            f"{r.point.nozzle_pressure_bar:g} bar at the nozzles"
+            + (f" + {p - r.point.nozzle_pressure_bar - r.point.pipe_loss_bar - st.static_bar:.2f} bar along the bars"
+               if p - r.point.nozzle_pressure_bar - r.point.pipe_loss_bar - st.static_bar > 0.005 else "")
+            + (f" + {r.point.pipe_loss_bar:.2f} bar in the pipe" if st.pipe else "")
+            + (f" + {st.static_bar:.2f} bar static" if st.static_bar else ""),
+            f"- Power: {r.hydraulic_kw * (1 + m) ** 2:.2f} kW hydraulic → motor ≈ "
+            f"{power.select_motor_hp(r.shaft_kw * (1 + m) ** 2):g} HP at {st.pump_efficiency:.0%} pump efficiency",
+            f"- Suggested type: {pumps.suggest_pump_type(p_ask)}",
+            "- Choose a pump whose curve passes through or just above this point; a variable "
+            "speed drive lets you trim it on site.",
+            "",
+        ]
     lines.append("## Operating point")
     pump_name = st.pump.name
     lines.append(f"- Pump: {pump_name}")
