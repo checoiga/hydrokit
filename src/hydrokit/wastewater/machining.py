@@ -227,7 +227,10 @@ def design(inf: Influent, d: Design) -> Result:
 
 def load(path: str | Path) -> tuple[str, Influent, Design]:
     with open(path, "rb") as fh:
-        cfg = tomllib.load(fh)
+        return from_dict(tomllib.load(fh))
+
+
+def from_dict(cfg: dict) -> tuple[str, Influent, Design]:
     inf = dict(cfg["influent"])
     metals = inf.pop("metals", {})
     return cfg.get("name", "plant"), Influent(**inf, metals_mg_l=metals), Design(**cfg.get("design", {}))
