@@ -389,6 +389,12 @@ figures that cannot be right are corrected and flagged (RWS 5035 E power,
 ZWD 3040 G pressure). The rinse designer, the pump-sizing report and the GUI
 show the best Comet choice next to the Altamira one.
 
+**Pump type.** `pump_type = "auto"` (the default, in `[pump]`) lets hydrokit
+pick between a multistage centrifugal pump and a positive-displacement pump
+(piston, plunger or membrane): the one that fits with less power, counting each
+extra pump in parallel as 15 % more. Set `"multistage"` or `"piston"` to choose
+by hand; the other kind is always shown as the alternative.
+
 ### Size the pump: flow and pressure to ask for
 
 When the pump is not chosen yet, set the pressure you want at the nozzles and
