@@ -82,7 +82,7 @@ def test_station_file_round_trip():
 
 def test_bad_brief_is_rejected():
     with pytest.raises(ValueError):
-        _brief(distance_min_m=0.5, distance_max_m=0.2)
+        _brief(distance_min_m=0.0)
 
 
 def test_conventional_tips_only():
@@ -200,3 +200,29 @@ def test_two_pipes_carry_all_nozzles_with_mixed_angles():
         assert p.pipe.flow_variation <= 0.05
     assert designer.pipe_gaps(d, pipes) == []
     assert "Pipes to build" in designer.render(d)
+
+
+def test_farthest_surface_is_the_pocket_bottom():
+    b = designer.load(EXAMPLE)
+    assert b.distance_max_m == pytest.approx(b.distance_min_m + b.cavity.depth_m)
+
+
+def test_no_water_wasted_off_the_part():
+    d = designer.design(designer.load(EXAMPLE))
+    assert designer.overspray(d.best.result.bars, d.brief.height_m) <= d.brief.max_overspray
+    # every fan of every pipe lands on the part
+    for p in designer.physical_pipes(d):
+        for (tilt, cross), h in zip(p.nozzles, p.positions_m):
+            w = designer._footprint(d, tilt) / math.cos(math.radians(cross))
+            centre = h + d.brief.distance_min_m * math.tan(math.radians(cross))
+            assert centre - w / 2 >= -0.01 and centre + w / 2 <= d.brief.height_m + 0.01
+    # a fan wider than the part fails the rule
+    wide = [o for o in d.options if "110" in o.family]
+    assert wide and not wide[0].passes
+
+
+def test_fewest_nozzles_among_near_best():
+    d = designer.design(designer.load(EXAMPLE))
+    best_kw = min(o.result.hydraulic_kw for o in d.options if o.passes)
+    near = [o for o in d.options if o.passes and o.result.hydraulic_kw <= best_kw * 1.2]
+    assert d.best.nozzle_count == min(o.nozzle_count for o in near)
