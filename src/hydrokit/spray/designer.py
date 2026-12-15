@@ -85,7 +85,8 @@ class Brief:
     nozzle_types: str = "all"  # "all", "flat" (any conventional tip), "rotary", or one angle: "15", "25", "40", "65"
     size: float | None = None  # force one tip size (US gal/min at 4000 psi); None = choose
     bar_mode: str = "fixed"  # "fixed" (rigid pipes), "oscillating" or "auto" (try both)
-    max_bars: int = 4  # total number of bars, both sides together
+    max_bars: int = 4  # jet directions (groups of nozzles), both sides together
+    pipes_per_side: int = 0  # rigid pipes per side that carry those nozzles; 0 = one pipe per group
     max_size: float | None = None  # largest size considered (pressure-washer units); None = whole line
     nozzle_line: str = "all"  # "all", "qc" (quick-connect tips), "vj" (VeeJet), "meg" (WashJet MEG)
     optimise: str = "power"  # "power": least energy (medium pressure, more recirculated water); "water": least flow
@@ -473,6 +474,8 @@ def from_dict(cfg: dict) -> Brief:
         kw["size"] = float(rules["size"])
     if bars.get("max_bars"):
         kw["max_bars"] = int(bars["max_bars"])
+    if bars.get("pipes_per_side") not in (None, "", 0):
+        kw["pipes_per_side"] = int(bars["pipes_per_side"])
     if rules.get("bar_mode"):
         kw["bar_mode"] = str(rules["bar_mode"])
     for key in ("dose_factor", "min_impact_bar", "impact_factor", "min_nozzle_pressure_bar", "overlap", "min_size", "max_size", "energy_factor",
@@ -569,6 +572,21 @@ def render(d: Design) -> str:
             f"{_pipe_name(br.pipe.diameter_mm, bar.schedule) if br.pipe else '–'} |"
         )
     imp_target = f"≥ {b.target_impact:.4f}" if b.target_impact > 0 else "not required"
+    pipes = physical_pipes(d)
+    if b.pipes_per_side and len(pipes) < len(r.bars):
+        lines += ["", "**Pipes to build** (the jet directions above, mounted on fewer rigid pipes):", "",
+                  "| Pipe | Nozzles on it, in order | Length | Spacing | Pipe size | Flow in |",
+                  "|---|---|---|---|---|---|"]
+        for p in pipes:
+            order = " / ".join(f"{a:+g}° travel" if a else (f"{c:+g}° along pipe" if c else "straight")
+                               for a, c in p.nozzles)
+            lines.append(f"| {p.name} | {order} | {p.length_m * 100:.0f} cm | {p.spacing_m * 100:.0f} cm | "
+                         f"{_pipe_name(p.pipe.diameter_mm, b.schedule) if p.pipe else '–'} | "
+                         f"{p.pipe.inlet_flow_lpm:.0f} L/min at {p.pipe.inlet_velocity_m_s:.1f} m/s |")
+        gaps = pipe_gaps(d, pipes)
+        lines += [""] + [f"- ⚠ {g}" for g in gaps] if gaps else [""]
+        lines.append("Each nozzle keeps its own angle: use angled nipples or adjustable ball-joint holders "
+                     "(\"along pipe\" tilts the jet toward one end of the pipe).")
     if o.oscillating:
         lines += ["", f"Bars oscillate along their length: stroke ≥ "
                   f"{max(br.layout.spacing_m for br in r.bars) * 100:.0f} cm (one nozzle spacing), "
@@ -762,15 +780,114 @@ def station_toml(d: Design) -> str:
 # ---- diagram -----------------------------------------------------------------
 
 
+@dataclass
+class PhysicalPipe:
+    face: str
+    name: str
+    nozzles: list[tuple[float, float]]  # (tilt along travel, tilt along the pipe) of each nozzle, in order
+    length_m: float
+    spacing_m: float
+    pipe: object | None  # manifold.ManifoldResult
+
+    def describe(self) -> str:
+        groups: dict[tuple[float, float], int] = {}
+        for nz in self.nozzles:
+            groups[nz] = groups.get(nz, 0) + 1
+        parts = []
+        for (tilt, cross), n in groups.items():
+            if tilt:
+                parts.append(f"{n} × {tilt:+g}° along travel")
+            elif cross:
+                parts.append(f"{n} × {cross:+g}° along the pipe")
+            else:
+                parts.append(f"{n} × straight")
+        return ", ".join(parts)
+
+
+def pipe_gaps(d: Design, pipes: list[PhysicalPipe]) -> list[str]:
+    """Nozzles of one angle sit further apart on a shared pipe: check that their
+    fans still overlap at the nearest distance."""
+    o, b = d.best, d.brief
+    out = []
+    angle = o.result.bars[0].bar.nozzle.spray_angle_deg
+    for p in pipes:
+        for tilt in {a for a, _ in p.nozzles if a}:
+            idx = [i for i, (a, _) in enumerate(p.nozzles) if a == tilt]
+            if len(idx) < 2:
+                continue
+            gap = max(j - i for i, j in zip(idx, idx[1:])) * p.spacing_m
+            width = coverage.spray_width(b.distance_min_m, angle, tilt)
+            if gap > width:
+                out.append(f"{p.name}: the {tilt:+g}° nozzles are {gap * 100:.0f} cm apart but each fan is only "
+                           f"{width * 100:.0f} cm wide at {b.distance_min_m * 100:g} cm: add a nozzle or a pipe.")
+    return out
+
+
+def physical_pipes(d: Design) -> list[PhysicalPipe]:
+    """Group the jet directions onto the rigid pipes of each side.
+
+    With fewer pipes than directions, each direction tilted along travel gets a
+    pipe, and the nozzles tilted along the pipe are shared out between them
+    (one from each group per pipe), so every pipe carries a mix of angles.
+    """
+    from .manifold import size as size_bar
+
+    o, b = d.best, d.brief
+    out: list[PhysicalPipe] = []
+    if o is None:
+        return out
+    for face in _faces(b):
+        bars = [br for br in o.result.bars if br.bar.face == face]
+        n_p = b.pipes_per_side if 0 < b.pipes_per_side < len(bars) else len(bars)
+        travel = [br for br in bars if br.bar.tilt_deg != 0][:n_p]
+        rest = [br for br in bars if br not in travel]
+        contents: list[list[tuple[float, float]]] = [[] for _ in range(n_p)]
+        lengths = [0.0] * n_p
+        for i, br in enumerate(travel):
+            contents[i] += [(br.bar.tilt_deg, br.bar.cross_tilt_deg)] * br.layout.nozzle_count
+            lengths[i] = max(lengths[i], br.bar_length_m)
+        k = len(travel) % n_p if n_p else 0
+        for br in rest:
+            for _ in range(br.layout.nozzle_count):
+                j = k % n_p
+                contents[j].append((br.bar.tilt_deg, br.bar.cross_tilt_deg))
+                lengths[j] = max(lengths[j], br.bar_length_m)
+                k += 1
+        q = o.result.bars[0].flow_per_nozzle_lpm
+        kk = o.result.bars[0].bar.nozzle.k
+        for i, noz in enumerate(contents):
+            if not noz:
+                continue
+            # interleave the angles along the pipe
+            noz.sort(key=lambda a: (a[0] == 0, a))
+            mixed: list[tuple[float, float]] = []
+            a_ = [x for x in noz if x[0] != 0]
+            c_ = sorted([x for x in noz if x[0] == 0], key=lambda x: -x[1])  # aim toward the middle
+            while a_ or c_:
+                if a_:
+                    mixed.append(a_.pop(0))
+                if c_:
+                    mixed.append(c_.pop(0))
+            n = len(mixed)
+            # one angle: keep its own layout; mixed angles: spread them over the part
+            length = lengths[i] if len(set(mixed)) == 1 else max(lengths[i], b.height_m * 0.8)
+            spacing = (length - 0.1) / (n - 1) if n > 1 else 0.0
+            pipe = size_bar(kk, n, max(spacing, 0.02), q, "end", b.schedule) if q > 0 else None
+            name = f"pipe {i + 1}" + (f" ({face})" if b.sides == 2 else "")
+            out.append(PhysicalPipe(face, name, mixed, length, spacing, pipe))
+    return out
+
+
 def diagram_svg(d: Design) -> str:
     """A simple sketch of the chosen layout: top view of the conveyor with the
-    bars and their angles, and one bar seen from the conveyor."""
+    pipes and the angle of every jet, and one pipe seen from the conveyor."""
     o, b = d.best, d.brief
     if o is None:
         return ""
     from html import escape
 
     r, m = o.result, b.margin
+    pipes = physical_pipes(d)
     W, H = 940, 430
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="100%" '
            'font-family="system-ui, sans-serif" font-size="12" role="img" '
@@ -779,9 +896,16 @@ def diagram_svg(d: Design) -> str:
            'orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>',
            f'<rect x="0" y="0" width="{W}" height="{H}" fill="#fff"/>']
 
-    def t(x, y, s, size=12, anchor="middle", weight="normal", fill="#222"):
+    def t(x, y, txt, size=12, anchor="middle", weight="normal", fill="#222"):
         out.append(f'<text x="{x:.0f}" y="{y:.0f}" font-size="{size}" text-anchor="{anchor}" '
-                   f'font-weight="{weight}" fill="{fill}">{escape(s)}</text>')
+                   f'font-weight="{weight}" fill="{fill}">{escape(txt)}</text>')
+
+    def fan(x0, y0, x1, y1, half, opacity=0.3):
+        # a flat fan from (x0, y0) to a footprint of ±half around (x1, y1), perpendicular to the jet
+        ang = math.atan2(y1 - y0, x1 - x0)
+        nx, ny = -math.sin(ang) * half, math.cos(ang) * half
+        out.append(f'<polygon points="{x0:.0f},{y0:.0f} {x1 + nx:.0f},{y1 + ny:.0f} {x1 - nx:.0f},{y1 - ny:.0f}" '
+                   f'fill="#4a90d9" fill-opacity="{opacity}" stroke="#2f6db0" stroke-width="0.8"/>')
 
     # --- top view -------------------------------------------------------------
     t(300, 22, "Top view", 14, weight="bold")
@@ -790,6 +914,10 @@ def diagram_svg(d: Design) -> str:
     stand = b.distance_min_m * s
     thick = max(0.15, b.distance_max_m - b.distance_min_m) * s
     plen = 1.2 * s
+    sides = _faces(b)
+    one_side = len(sides) == 1
+    if one_side:
+        cy = 250
     out.append(f'<rect x="60" y="{cy - thick / 2 - 12:.0f}" width="560" height="{thick + 24:.0f}" '
                'fill="#eef1f5" stroke="#c9ced6"/>')
     out.append(f'<line x1="70" y1="{cy:.0f}" x2="150" y2="{cy:.0f}" stroke="#555" stroke-width="2" '
@@ -802,91 +930,86 @@ def diagram_svg(d: Design) -> str:
         cw, cdp = b.cavity.width_m * s, min(b.cavity.depth_m * s, thick / 2)
         out.append(f'<rect x="{cx - cw / 2:.0f}" y="{cy - thick / 2:.0f}" width="{cw:.0f}" height="{cdp:.0f}" '
                    'fill="#f6eadc" stroke="#8a6a45" stroke-dasharray="3 2"/>')
-
-    sides = _faces(b)
-    plan = _bar_plan(b, o.cavity_tilt_deg)
-    n = len(plan)
-    gap = min(110.0, 440.0 / max(n, 1))
-    fan_len = max(stand, 30.0)
-    bar_xy = []
+    half_fan = 9.0
+    pipe_xy = []
     for k, face in enumerate(sides):
-        sign = -1 if k == 0 else 1  # side A above, side B below
+        sign = -1 if k == 0 else 1
         face_y = cy + sign * thick / 2
         bar_y = face_y + sign * stand
-        for i, (label, tilt, cross) in enumerate(plan):
+        mine = [p for p in pipes if p.face == face]
+        n = len(mine)
+        gap = min(150.0, 440.0 / max(n, 1))
+        for i, p in enumerate(mine):
             bx = cx + (i - (n - 1) / 2) * gap
-            ang = math.radians(tilt)
-            # fan footprint at the face, aimed toward the part
-            dx = math.tan(ang) * stand
-            half = math.tan(math.radians(o.result.bars[0].bar.nozzle.spray_angle_deg) / 2) * 0.35 * fan_len
-            fx = bx + dx
-            out.append(f'<polygon points="{bx:.0f},{bar_y:.0f} {fx - half * 0.25:.0f},{face_y:.0f} '
-                       f'{fx + half * 0.25:.0f},{face_y:.0f}" fill="#4a90d9" fill-opacity="0.35" stroke="#2f6db0"/>')
-            out.append(f'<circle cx="{bx:.0f}" cy="{bar_y:.0f}" r="7" fill="#2f6db0"/>')
-            words = (f"{tilt:+g}° travel" if tilt else "straight") + (f", {cross:+g}° along bar" if cross else "")
-            t(bx + 11, bar_y + sign * 14 + 4, words, 11, "start")
-            bar_xy.append((bx, bar_y))
-        t(60, face_y + sign * (stand + 4), f"side {'AB'[k]}" if len(sides) == 2 else "bars", 12, "start",
-          "bold")
-    # distance dimension on the first side
-    fy = cy - thick / 2 if len(sides) else cy
+            for tilt in sorted({a for a, _ in p.nozzles}):
+                fx = bx + math.tan(math.radians(tilt)) * stand
+                fan(bx, bar_y, fx, face_y, half_fan, 0.35 if tilt else 0.2)
+            out.append(f'<circle cx="{bx:.0f}" cy="{bar_y:.0f}" r="8" fill="#2f6db0"/>')
+            t(bx + 14, bar_y + 4, p.name.split(" (")[0], 12, "start", "bold")
+            for j, line in enumerate(p.describe().split(", ")):
+                t(bx + 8, bar_y + sign * (24 + 14 * j) + (4 if sign > 0 else 0), line, 11, "start")
+            pipe_xy.append((bx, bar_y))
+        if not one_side:
+            t(60, face_y + sign * (stand + 4), f"side {'AB'[k]}", 12, "start", "bold")
+    fy = cy - thick / 2
     x0 = cx + plen / 2 + 40
     out.append(f'<line x1="{x0:.0f}" y1="{fy:.0f}" x2="{x0:.0f}" y2="{fy - stand:.0f}" stroke="#888" '
                'stroke-dasharray="4 3"/>')
-    t(x0 + 6, fy - stand / 2, f"{b.distance_min_m * 100:g} cm", 12, "start")
+    t(x0 + 6, fy - stand / 2 + 4, f"{b.distance_min_m * 100:g} cm to the nearest surface", 11, "start")
+    t(x0 + 6, fy - stand / 2 + 18, f"{b.distance_max_m * 100:g} cm to the farthest", 11, "start")
 
     # pump and supply pipe
-    px, py = 60, 380
-    out.append(f'<rect x="{px}" y="{py - 22}" width="120" height="44" rx="6" fill="#fff4d6" stroke="#b58900"/>')
-    t(px + 60, py - 4, "PUMP", 13, weight="bold")
-    t(px + 60, py + 12, f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", 11)
-    trunk_y = py
-    out.append(f'<line x1="{px + 120}" y1="{trunk_y}" x2="600" y2="{trunk_y}" stroke="#666" stroke-width="3"/>')
-    t(400, trunk_y + 16, f"supply {_pipe_name(d.supply.diameter_mm, b.schedule)}", 11)
-    riser = 600
-    top_bars = [(bx, by) for bx, by in bar_xy if by < cy]
-    if top_bars:
-        hy = top_bars[0][1] - 22
-        out.append(f'<polyline points="{riser},{trunk_y} {riser},{hy:.0f} {min(x for x, _ in top_bars):.0f},{hy:.0f}" '
+    px, py = 60, 395
+    out.append(f'<rect x="{px}" y="{py - 22}" width="130" height="44" rx="6" fill="#fff4d6" stroke="#b58900"/>')
+    t(px + 65, py - 4, "PUMP", 13, weight="bold")
+    t(px + 65, py + 12, f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", 11)
+    out.append(f'<line x1="{px + 130}" y1="{py}" x2="600" y2="{py}" stroke="#666" stroke-width="3"/>')
+    t(420, py + 16, f"supply {_pipe_name(d.supply.diameter_mm, b.schedule)}", 11)
+    top_pipes = [(x, y) for x, y in pipe_xy if y < cy]
+    if top_pipes:
+        hy = min(y for _, y in top_pipes) - 82
+        hy = max(hy, 40)
+        out.append(f'<polyline points="600,{py} 600,{hy:.0f} {min(x for x, _ in top_pipes):.0f},{hy:.0f}" '
                    'fill="none" stroke="#999" stroke-width="1.5"/>')
-        for bx, by in top_bars:
-            out.append(f'<line x1="{bx:.0f}" y1="{hy:.0f}" x2="{bx:.0f}" y2="{by - 7:.0f}" stroke="#999" '
-                       'stroke-width="1.5"/>')
-    for bx, by in bar_xy:
-        if by > cy:
-            out.append(f'<line x1="{bx:.0f}" y1="{trunk_y}" x2="{bx:.0f}" y2="{by + 7:.0f}" stroke="#999" '
-                       'stroke-width="1.5"/>')
+        for x, y in top_pipes:
+            out.append(f'<line x1="{x:.0f}" y1="{hy:.0f}" x2="{x:.0f}" y2="{y - 8:.0f}" stroke="#999" stroke-width="1.5"/>')
+    for x, y in pipe_xy:
+        if y > cy:
+            out.append(f'<line x1="{x:.0f}" y1="{py}" x2="{x:.0f}" y2="{y + 8:.0f}" stroke="#999" stroke-width="1.5"/>')
 
-    # --- one bar seen from the conveyor ----------------------------------------
+    # --- one pipe seen from the conveyor ----------------------------------------
+    p0 = pipes[0]
     ox = 660
-    t(790, 22, "One bar, seen from the conveyor", 14, weight="bold")
-    br = r.bars[0]
-    hs = 280.0 / max(b.height_m, br.bar_length_m)
+    t(790, 22, "Pipe 1, seen from the conveyor", 14, weight="bold")
+    hs = 280.0 / max(b.height_m, p0.length_m)
     top, bottom = 60.0, 60.0 + b.height_m * hs
     part_x = ox + 150
-    out.append(f'<rect x="{part_x}" y="{top:.0f}" width="70" height="{bottom - top:.0f}" fill="#d9b38c" '
-               'stroke="#8a6a45"/>')
+    out.append(f'<rect x="{part_x}" y="{top:.0f}" width="70" height="{bottom - top:.0f}" fill="#d9b38c" stroke="#8a6a45"/>')
     t(part_x + 35, bottom + 16, "part", 12)
-    bar_top = top + (b.height_m - br.bar_length_m) / 2 * hs
-    out.append(f'<line x1="{ox + 40}" y1="{bar_top:.0f}" x2="{ox + 40}" y2="{bar_top + br.bar_length_m * hs:.0f}" '
+    bar_top = top + (b.height_m - p0.length_m) / 2 * hs
+    out.append(f'<line x1="{ox + 40}" y1="{bar_top:.0f}" x2="{ox + 40}" y2="{bar_top + p0.length_m * hs:.0f}" '
                'stroke="#2f6db0" stroke-width="7" stroke-linecap="round"/>')
-    nn = br.layout.nozzle_count
-    first = top + (b.height_m - (nn - 1) * br.layout.spacing_m) / 2 * hs
-    half = math.tan(math.radians(br.bar.nozzle.spray_angle_deg) / 2) * (part_x - ox - 40)
-    for i in range(nn):
-        y = first + i * br.layout.spacing_m * hs
-        out.append(f'<polygon points="{ox + 44},{y:.0f} {part_x},{y - half:.0f} {part_x},{y + half:.0f}" '
-                   'fill="#4a90d9" fill-opacity="0.25" stroke="#2f6db0" stroke-width="0.8"/>')
-        out.append(f'<circle cx="{ox + 44}" cy="{y:.0f}" r="4" fill="#1d4f86"/>')
-    # dimensions
+    n = len(p0.nozzles)
+    first = bar_top + 0.05 * hs
+    reach = part_x - ox - 44
+    half = math.tan(math.radians(o.result.bars[0].bar.nozzle.spray_angle_deg) / 2) * reach
+    for i, (tilt, cross) in enumerate(p0.nozzles):
+        y = first + i * p0.spacing_m * hs
+        y1 = y + math.tan(math.radians(cross)) * reach
+        # fan lies along the pipe: in this view it opens up and down
+        out.append(f'<polygon points="{ox + 44},{y:.0f} {part_x},{y1 - half:.0f} {part_x},{y1 + half:.0f}" '
+                   f'fill="#4a90d9" fill-opacity="0.22" stroke="#2f6db0" stroke-width="0.8"/>')
+        out.append(f'<circle cx="{ox + 44}" cy="{y:.0f}" r="4.5" fill="#1d4f86"/>')
+        lab = f"{tilt:+g}° travel" if tilt else (f"{cross:+g}° along pipe" if cross else "straight")
+        t(ox + 30, y + 4, lab, 10, "end")
     out.append(f'<line x1="{part_x + 85}" y1="{top:.0f}" x2="{part_x + 85}" y2="{bottom:.0f}" stroke="#888"/>')
     t(part_x + 90, (top + bottom) / 2, f"{b.height_m:g} m", 12, "start")
-    t(ox + 20, bar_top - 8, f"bar {br.bar_length_m * 100:.0f} cm", 11, "start")
-    info = [f"{nn} × {o.code} ({_nozzle_words(o).split(',')[0]})",
-            f"every {br.layout.spacing_m * 100:.1f} cm, {o.pressure_bar:g} bar",
-            f"bar pipe {_pipe_name(br.pipe.diameter_mm, br.bar.schedule) if br.pipe else ''}",
-            f"{len(r.bars)} bars like this, {'oscillating' if o.oscillating else 'fixed'}"]
+    t(ox + 40, bar_top - 8, f"pipe {p0.length_m * 100:.0f} cm", 11)
+    info = [f"{n} × {o.code} at {o.pressure_bar:g} bar",
+            f"every {p0.spacing_m * 100:.0f} cm, pipe {p0.pipe.nominal if p0.pipe else ''} sch {b.schedule}",
+            f"{len(pipes)} rigid pipes like this, fixed",
+            f"pump {r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar"]
     for i, line in enumerate(info):
-        t(ox - 20, 378 + i * 15, line, 12, "start")
+        t(ox - 30, 378 + i * 15, line, 12, "start")
     out.append("</svg>")
     return "\n".join(out)
