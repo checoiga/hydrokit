@@ -7,6 +7,7 @@
     hydrokit house report examples/building/house_three_bathrooms.toml
     hydrokit house demand --full 3 --half 1 --kitchens 1 --washers 1 --hose-bibbs 1
     hydrokit wastewater report examples/wastewater/machining_shop.toml
+    hydrokit gui            # all of the above in the browser
     hydrokit well lateral --flow 20 --pressure 3 --count 10 --spacing 12 --diameters 32 40 50 63
     hydrokit spray station examples/spray/panel_rinse_multistage_turbo.toml
     hydrokit spray compare examples/spray/*.toml
@@ -113,6 +114,16 @@ def _wastewater_report(args: argparse.Namespace) -> int:
     return 0 if ok or not args.strict else 1
 
 
+# ---- graphical interface -------------------------------------------------------
+
+
+def _gui(args: argparse.Namespace) -> int:
+    from hydrokit.gui import server
+
+    server.run(port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
 # ---- spray ------------------------------------------------------------------
 
 
@@ -212,6 +223,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
     p.add_argument("--strict", action="store_true", help="exit with 1 if a limit is exceeded")
     p.set_defaults(func=_wastewater_report)
+
+    p = top.add_parser("gui", help="open the calculators in the browser")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true", help="only start the server")
+    p.set_defaults(func=_gui)
 
     spray = top.add_parser("spray", help="spray washing and rinsing").add_subparsers(dest="cmd", required=True)
     p = spray.add_parser("station", help="evaluate a wash/rinse station from a TOML file")

@@ -10,7 +10,8 @@ hydrokit.treatment    water analysis, scaling indices, softeners, reverse osmosi
 hydrokit.pumping      well pumping (TDH, drawdown, pump checks) and sprinkler laterals
 hydrokit.building     dwellings: Hunter peak demand and constant-pressure VFD boosters
 hydrokit.wastewater   machining effluents to sewer: separators, neutralisation, DAF, sludge
+hydrokit.gui          local web interface (`hydrokit gui`)
 hydrokit.spray        application: conveyor spray washing and rinsing of parts
 """
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
