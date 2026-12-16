@@ -103,6 +103,7 @@
       <select id="example-select" aria-label="Example"></select>
       <button class="btn" id="load-example" type="button">Load example</button>
       <button class="btn" id="reset" type="button" title="Clear the form">Reset</button>
+      <button class="btn primary" id="optimize" type="button" title="Search the pipe distance, number of pipes and jet directions again for the smallest pump (2–4 min)" hidden>Optimizador</button>
     </div>
     <form id="form" novalidate autocomplete="off"></form>
   </section>
@@ -297,17 +298,17 @@ const MODULES = {
         { k: "part.height_m", l: "Height to rinse", t: "num", u: "m", d: 1.0, min: 0.01 },
         { k: "part.conveyor_speed_m_min", l: "Conveyor speed", t: "num", u: "m/min", opt: true, min: 0.01, h: "Leave empty: hydrokit suggests it from the hand rinse time + the margin below" },
         { k: "part.rinse_time_margin_pct", l: "Extra rinse time over the hand rinse", t: "num", u: "%", d: 25, min: 0, h: "Each part stays under the spray the hand rinse time + this %" },
-        { k: "part.length_m", l: "Part length along travel", t: "num", u: "m", opt: true, h: "Empty: hand-rinsed area ÷ height" },
+        { k: "part.width_m", l: "Part width (along travel)", t: "num", u: "m", opt: true, h: "Sets the conveyor speed. Empty: hand-rinsed area ÷ height" },
         { k: "part.pitch_m", l: "Distance between parts", t: "num", u: "m", opt: true },
         { k: "part.max_temperature_c", l: "Max. part temperature", t: "num", u: "°C", opt: true, h: "For plastic parts that deform" },
       ]},
       { title: "Bars", fields: [
-        { k: "bars.distance_min_m", l: "Distance from the bars to the part face", t: "num", u: "m", d: 0.15, min: 0.01, h: "Sets the nozzle spacing; the pocket depth is added for its bottom" },
+        { k: "bars.distance_min_m", l: "Distance from the bars to the part face", t: "num", u: "m", opt: true, min: 0.01, h: "Empty: hydrokit finds it (smallest pump). The Optimizador button searches again with your other inputs" },
         { k: "bars.sides", l: "Sides to rinse", t: "select", o: [["1", "one side"], ["2", "both sides"]], d: "1" },
         { k: "bars.max_bars", l: "Jet directions", t: "int", d: 4, min: 1, h: "Groups of nozzles with their own angle, both sides together" },
         { k: "bars.pipes_per_side", l: "Rigid pipes per side", t: "int", d: 2, min: 0, h: "Pipes that carry those nozzles (mixed angles on one pipe); 0 = one pipe per direction" },
       ]},
-      { title: "Search for the smallest pump (tries many pipe positions, 2–4 min)", toggle: true, fields: [
+      { title: "Optimizador settings (search range for the pipe distance)", toggle: true, fields: [
         { k: "search.distance_from_m", l: "Nearest pipe distance to try", t: "num", u: "m", d: 0.08, min: 0.02, h: "Multi-start + descent: moves the pipes and changes how many, keeps the least pump power" },
         { k: "search.distance_to_m", l: "Farthest pipe distance to try", t: "num", u: "m", d: 0.35, min: 0.05 },
         { k: "search.zones", l: "Zones to explore", t: "int", d: 4, min: 1, h: "Each zone gets its own random starts and descent" },
@@ -345,6 +346,7 @@ const MODULES = {
         { k: "pump.margin", l: "Margin for the supplier", t: "pct", d: 0.1 },
         { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.7 },
         { k: "pump.pump_type", l: "Pump type", t: "select", o: [["auto", "automatic (hydrokit chooses)"], ["multistage", "multistage centrifugal"], ["piston", "piston / plunger (positive displacement)"]], d: "auto", h: "The other kind is still shown as an alternative" },
+        { k: "pump.pumps", l: "Pumps", t: "select", o: [["one", "one pump for all pipes"], ["per_pipe", "one smaller pump for each pipe"]], d: "one", h: "One pump per pipe: same pressure, the flow split between smaller pumps" },
         { k: "supply_pipe.length_m", l: "Pipe length pump → bars", t: "num", u: "m", d: 8 },
         { k: "supply_pipe.material", l: "Pipe material", t: "select", o: ["stainless", "pvc", "galvanized", "rubber_hose"], d: "stainless" },
         { k: "supply_pipe.fittings_k", l: "Fittings (sum of K)", t: "num", d: 6 },
@@ -648,12 +650,14 @@ function onChange() {
   timer = setTimeout(calculate, 350);
 }
 
-async function calculate() {
+async function calculate(optimize = false) {
   const cfg = readForm();
   if (!cfg) { setStatus("error", "Fix the highlighted fields"); return; }
   store.set("cfg:" + current, cfg);
   const mine = ++seq;
-  setStatus("busy", "Calculating…");
+  const searching = optimize || (current === "rinse" && !(cfg.bars && cfg.bars.distance_min_m));
+  if (optimize) cfg.optimize = true;
+  setStatus("busy", searching ? "Optimizing: trying many pipe positions, 2–4 minutes…" : "Calculating…");
   try {
     const res = await fetch("/api/" + current, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg) });
     const data = await res.json();
@@ -664,6 +668,15 @@ async function calculate() {
       return;
     }
     $("#error").replaceChildren();
+    if (data.found) {
+      // write what the optimizer chose into the form, so the next changes start from it
+      for (const [k, v] of Object.entries(data.found)) {
+        const inp = document.querySelector(`.field[data-key="${k}"] input`);
+        if (inp) inp.value = v;
+      }
+      const saved = readForm();
+      if (saved) store.set("cfg:" + current, saved);
+    }
     showResult(data);
     setStatus("", "Updated " + new Date().toLocaleTimeString());
   } catch (e) {
@@ -759,6 +772,7 @@ function selectModule(name, focus = false) {
   const sel = $("#example-select");
   sel.replaceChildren(...(examples[name] || []).map(e => el("option", { value: e }, e.replace(/_/g, " "))));
   $("#load-example").disabled = !(examples[name] || []).length;
+  $("#optimize").hidden = name !== "rinse";
   sel.hidden = !(examples[name] || []).length;
   $("#cards").replaceChildren(); $("#warnings").replaceChildren(); $("#error").replaceChildren(); $("#diagram").innerHTML = "";
   $("#report").innerHTML = '<p class="empty">Calculating…</p>';
@@ -785,6 +799,7 @@ function init() {
   $("#form").addEventListener("input", onChange);
   $("#form").addEventListener("change", onChange);
   $("#load-example").addEventListener("click", loadExample);
+  $("#optimize").addEventListener("click", () => { clearTimeout(timer); calculate(true); });
   $("#reset").addEventListener("click", () => { store.set("cfg:" + current, null); renderForm(null); calculate(); });
   $("#copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(lastReport); setStatus("", "Report copied"); } catch { setStatus("error", "Copy not allowed by the browser"); }
