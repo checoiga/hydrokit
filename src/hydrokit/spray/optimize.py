@@ -49,9 +49,18 @@ class Trial:
     design: designer.Design | None
     reason: str = ""
 
+    pumps: int = 1               # pumps that share the flow (one per pipe when asked)
+
     @property
     def ok(self) -> bool:
         return self.option is not None
+
+    @property
+    def score(self) -> float:
+        """What the search minimises: the shaft power of each pump. With one
+        pump for all pipes that is the total; with one pump per pipe it is the
+        size of each pump, so more pipes with smaller pumps can win."""
+        return self.shaft_kw / self.pumps
 
 
 @dataclass
@@ -90,13 +99,14 @@ def evaluate(brief: designer.Brief, p: Point) -> Trial:
     if not passing:
         why = d.options[0].reasons[0] if d.options and d.options[0].reasons else "no layout meets the rules"
         return Trial(p, math.inf, None, d, why)
-    o = min(passing, key=lambda x: (round(shaft_kw(b, x), 4), x.nozzle_count))
+    o = min(passing, key=lambda x: (round(shaft_kw(b, x), 4), x.nozzle_count))  # same pipes for every option
     d.best = o  # the report and the diagram show the least-power layout
-    return Trial(p, shaft_kw(b, o), o, d)
+    n = designer.pump_duty(d)[0]
+    return Trial(p, shaft_kw(b, o), o, d, pumps=n)
 
 
 def search(brief: designer.Brief, distance_range: tuple[float, float] = (0.08, 0.35),
-           zones: int = 4, starts: int = 4, steps: int = 16, max_pipes: int = 4, min_step_m: float = 0.005,
+           zones: int = 3, starts: int = 3, steps: int = 10, max_pipes: int = 4, min_step_m: float = 0.005,
            seed: int = 1, progress=None) -> SearchResult:
     """Multi-start: random starts in each zone, then compass-search descent.
     At most zones × (starts + steps) designer runs, roughly one second each."""
@@ -139,9 +149,9 @@ def search(brief: designer.Brief, distance_range: tuple[float, float] = (0.08, 0
             bars = rng.randint(bars_lo, bars_hi)
             p = legal(Point(rng.uniform(a, b), rng.randint(1, bars), bars), a, b)
             t = run(p)
-            if t.ok and (best is None or t.shaft_kw < best.shaft_kw):
+            if t.ok and (best is None or t.score < best.score):
                 best = t
-                hist.append(t.shaft_kw)
+                hist.append(t.score)
         # Local descent from the best start: compass (pattern) search, the
         # derivative-free form of gradient descent. The power jumps in steps
         # (tip sizes and nozzle counts are discrete), so its gradient is zero or
@@ -166,16 +176,16 @@ def search(brief: designer.Brief, distance_range: tuple[float, float] = (0.08, 0
                     fresh = mv.key() not in cache
                     t = run(mv)
                     used += fresh
-                    if t.ok and t.shaft_kw < (better or best).shaft_kw - 1e-9:
+                    if t.ok and t.score < (better or best).score - 1e-9:
                         better = t
                 if better is not None:
                     best = better
-                    hist.append(best.shaft_kw)
+                    hist.append(best.score)
                 else:
                     h /= 2
         out.append(ZoneResult(a, b, best, count - before, hist))
     ok = [z.best for z in out if z.best is not None]
-    top = min(ok, key=lambda t: (round(t.shaft_kw, 4), t.option.nozzle_count), default=None)
+    top = min(ok, key=lambda t: (round(t.score, 4), round(t.shaft_kw, 4), t.option.nozzle_count), default=None)
     return SearchResult(brief, out, top, count, seed)
 
 
@@ -198,7 +208,7 @@ def render(s: SearchResult) -> str:
     lines = [f"# Smallest pump search: {b.name}", "",
              f"{s.evaluations} layouts designed (seed {s.seed}). Each one tries every nozzle line, angle, tip "
              "size and pressure; the search moves the pipes and changes how many there are. "
-             "Objective: least pump shaft power that meets every rule.", "",
+             "Objective: least pump shaft power (of each pump, with one pump per pipe) that meets every rule.", "",
              "## Best layout in each zone", "",
              "| Pipes to nearest face | Farthest surface | Pipes × jet directions | Nozzle | Nozzle pressure | "
              "Pump duty | Shaft power | Catalog pump |",
@@ -209,23 +219,24 @@ def render(s: SearchResult) -> str:
         if t is None:
             lines.append(f"| {z.lo_m * 100:.0f}–{z.hi_m * 100:.0f} cm | – | – | nothing passes | – | – | – | – |")
             continue
-        r = t.option.result
-        q, p = r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m)
+        npump, q, p = designer.pump_duty(t.design)
         c = choose.choose(q, p, b.pump_type)
         star = " **(best)**" if t is s.best else ""
         lines.append(
             f"| {t.point.distance_m * 100:.0f} cm (zone {z.lo_m * 100:.0f}–{z.hi_m * 100:.0f}){star} | "
             f"{(t.point.distance_m + depth) * 100:.0f} cm | {t.point.pipes} × {t.point.bars} | "
             f"{t.option.code} × {t.option.nozzle_count} | {t.option.pressure_bar:g} bar | "
-            f"{q:.0f} L/min @ {p:.1f} bar | {t.shaft_kw:.1f} kW ({t.shaft_kw / 0.7457:.1f} HP) | {c.label()} |")
+            + (f"{npump} × " if npump > 1 else "") + f"{q:.0f} L/min @ {p:.1f} bar | {t.shaft_kw:.1f} kW ({t.shaft_kw / 0.7457:.1f} HP) | "
+            + (f"{npump} × " if npump > 1 else "") + f"{c.label()} |")
     lines.append("")
     if s.best is None:
         lines += ["No layout in the range meets every rule. Widen the distance range, allow more pipes, "
                   "or relax a rule (pump pressure, impact window).", ""]
         return "\n".join(lines)
-    worst = max((z.best.shaft_kw for z in s.zones if z.best), default=s.best.shaft_kw)
-    lines += [f"The best layout needs {s.best.shaft_kw:.1f} kW at the pump shaft, "
-              f"{(1 - s.best.shaft_kw / worst):.0%} less than the worst zone. "
+    worst = max((z.best.score for z in s.zones if z.best), default=s.best.score)
+    each = f" ({s.best.pumps} pumps of {s.best.score:.1f} kW each)" if s.best.pumps > 1 else ""
+    lines += [f"The best layout needs {s.best.shaft_kw:.1f} kW at the pump shaft{each}, "
+              f"{(1 - s.best.score / worst):.0%} less than the worst zone. "
               "It is a local optimum: run again with another seed or more steps to check it holds.", "",
               "---", "", designer.render(s.best.design)]
     return "\n".join(lines)

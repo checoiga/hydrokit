@@ -59,6 +59,8 @@ from . import coverage, impact, nozzles, station
 from . import lines as nozzle_lines
 from .manifold import PIPE_ID_MM
 
+PUMP_LAYOUTS = ("one", "per_pipe")
+
 # Sizes commonly stocked for pressure-washer flat fans (US gal/min at 4000 psi).
 STOCK_SIZES = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 8.0, 9.0, 10.0, 12.0, 15.0]
 FAN_ANGLES = [15, 25, 40, 65]
@@ -124,6 +126,9 @@ class Brief:
     part_length_m: float | None = None  # along travel; default = hand-rinsed area / height
     rinse_time_margin_pct: float = 25.0  # each part under the spray ≥ hand rinse time × (1 + this)
     conveyor_speed_auto: bool = False  # True: hydrokit set the speed from the hand rinse time
+    distance_auto: bool = False  # True: hydrokit searches the pipe distance (smallest pump)
+    search: dict | None = None  # settings for that search (see optimize.from_dict)
+    pumps: str = "one"  # "one" pump for all pipes, or "per_pipe": one smaller pump for each pipe
 
     def __post_init__(self) -> None:
         if self.height_m <= 0:
@@ -141,6 +146,8 @@ class Brief:
         self.distance_max_m = max(far, self.distance_max_m or 0.0)
         if self.dose_factor <= 0:
             raise ValueError("dose_factor must be positive")
+        if self.pumps not in PUMP_LAYOUTS:
+            raise ValueError(f"pumps must be one of {PUMP_LAYOUTS}")
         if self.pump_type not in choose.PUMP_TYPES:
             raise ValueError(f"pump_type must be one of {choose.PUMP_TYPES}")
         if not 0 <= self.impact_safety_pct <= 300:
@@ -511,7 +518,32 @@ def calibrate(brief: Brief) -> str | None:
             f"cleans up to {t['cleans_at_m']:g} m).")
 
 
+def pump_duty(d: Design) -> tuple[int, float, float]:
+    """(number of pumps, flow of each, pressure) asked of the supplier, margin included.
+    With one pump per pipe, each pipe gets its own pump at the same pressure."""
+    o, m = d.best, d.brief.margin
+    q, p = o.result.point.flow_lpm * (1 + m), o.result.point.pump_pressure_bar * (1 + m)
+    n = max(1, len(physical_pipes(d))) if d.brief.pumps == "per_pipe" else 1
+    return n, q / n, p
+
+
 def design(brief: Brief) -> Design:
+    if brief.distance_auto:
+        from . import optimize
+        s = optimize.search(replace(brief, distance_auto=False), **optimize.from_dict({"search": brief.search or {}}))
+        if s.best is None:
+            d = design(replace(brief, distance_auto=False))
+            d.notes.insert(0, "No pipe distance in the search range meets every rule; "
+                              f"shown at {brief.distance_min_m * 100:.0f} cm.")
+            return d
+        d = s.best.design
+        t = s.best.point
+        lo, hi = s.zones[0].lo_m, s.zones[-1].hi_m
+        d.notes.insert(0, f"Pipe distance chosen by hydrokit: {t.distance_m * 100:.0f} cm from the face, "
+                          f"{t.pipes} pipe(s) per side, {t.bars} jet directions (searched {lo * 100:.0f}–"
+                          f"{hi * 100:.0f} cm, {s.evaluations} layouts). Type a distance to try your own.")
+        d.brief.distance_auto = True
+        return d
     note = calibrate(brief) if brief.calibration_test and not brief.calibrated_from_test else None
     with impact.attenuation(brief.air_attenuation_m):
         d = _design(brief)
@@ -631,6 +663,13 @@ def _family_name(fam: str) -> str:
 # ---- input -------------------------------------------------------------------
 
 
+def _auto_float(v, default):
+    """A number from a file or form; empty, 0 or "auto" gives the default."""
+    if v in (None, "", "auto", 0):
+        return default
+    return float(v)
+
+
 def _speed(v) -> float:
     """Conveyor speed from a file or form: empty, 0 or "auto" = let hydrokit suggest it."""
     if v in (None, "", "auto", 0):
@@ -647,7 +686,9 @@ def from_dict(cfg: dict) -> Brief:
     kw = dict(
         height_m=float(part["height_m"]),
         conveyor_speed_m_min=_speed(part.get("conveyor_speed_m_min")),
-        distance_min_m=float(bars["distance_min_m"]),
+        distance_min_m=_auto_float(bars.get("distance_min_m"), 0.15),
+        distance_auto=_auto_float(bars.get("distance_min_m"), None) is None,
+        search=dict(cfg["search"]) if cfg.get("search") else None,
         distance_max_m=float(bars["distance_max_m"]) if bars.get("distance_max_m") not in (None, "") else None,
         manual=station.ManualReference(**cfg["manual_reference"]),
         sides=int(bars.get("sides", 1)),
@@ -655,7 +696,7 @@ def from_dict(cfg: dict) -> Brief:
         pitch_m=part.get("pitch_m"),
         cavity=cav_mod.Cavity(**cfg["cavity"]) if cfg.get("cavity") else None,
         max_part_temperature_c=part.get("max_temperature_c"),
-        part_length_m=float(part["length_m"]) if part.get("length_m") not in (None, "", 0) else None,
+        part_length_m=_auto_float(part.get("width_m", part.get("length_m")), None),
     )
     if "rotary" in rules:
         kw["rotary"] = bool(rules["rotary"])
@@ -688,6 +729,8 @@ def from_dict(cfg: dict) -> Brief:
                      ("margin", "margin"), ("efficiency", "pump_efficiency"), ("static_bar", "static_bar")):
         if pump.get(src) not in (None, ""):
             kw[dst] = float(pump[src])
+    if pump.get("pumps"):
+        kw["pumps"] = str(pump["pumps"])
     if pump.get("pump_type"):
         kw["pump_type"] = str(pump["pump_type"])
     if "length_m" in supply:
@@ -773,17 +816,19 @@ def _render(d: Design) -> str:
         return "\n".join(lines).rstrip() + "\n"
     r = o.result
     m = b.margin
+    _n, _q1, _p1 = pump_duty(d)
+    _npumps = f"{_n} × " if _n > 1 else ""
     lines += [
         "## What to buy and how to mount it",
         f"- **Nozzle: {_nozzle_words(o)}, size {o.size:g} → code {o.code}** "
         f"(×{o.nozzle_count}), {r.bars[0].flow_per_nozzle_lpm:.2f} L/min each at {o.pressure_bar:g} bar",
         f"- **Bars: {len(r.bars)} {'oscillating' if o.oscillating else 'fixed'}**, "
         f"{r.bars[0].layout.nozzle_count} nozzles each, mounted {b.distance_min_m * 100:g} cm from the nearest surface",
-        f"- **Pump: {r.point.flow_lpm * (1 + m):.1f} L/min at {r.point.pump_pressure_bar * (1 + m):.1f} bar** "
-        f"({r.point.flow_lpm * (1 + m) / 3.78541:.1f} gpm, {r.point.pump_pressure_bar * (1 + m) * 14.5038:.0f} psi, "
-        f"{r.point.pump_pressure_bar * (1 + m) * 10.2:.0f} m) – includes {m:.0%} margin; "
-        f"{pumps.suggest_pump_type(r.point.pump_pressure_bar * (1 + m))}, motor ≈ "
-        f"{station.power.select_motor_hp(r.shaft_kw * (1 + m) ** 2):g} HP",
+        f"- **Pump: {_npumps}{_q1:.1f} L/min at {_p1:.1f} bar** "
+        f"({_q1 / 3.78541:.1f} gpm, {_p1 * 14.5038:.0f} psi, {_p1 * 10.2:.0f} m)"
+        + (" – one pump for each pipe" if _n > 1 else "") + f" – includes {m:.0%} margin; "
+        f"{pumps.suggest_pump_type(_p1)}, motor ≈ "
+        f"{station.power.select_motor_hp(r.shaft_kw * (1 + m) ** 2 / _n):g} HP" + (" each" if _n > 1 else ""),
         f"- Power: {r.hydraulic_kw * (1 + m) ** 2:.1f} kW of water power ≈ "
         f"{r.hydraulic_kw * (1 + m) ** 2 / _lance_kw(b):.1f} × the hand pressure washer "
         f"({_lance_kw(b):.2f} kW): the line rinses the whole part at once, the lance one stripe at a time",
@@ -846,10 +891,12 @@ def _render(d: Design) -> str:
     worst_var = max((br.pipe.flow_variation for br in r.bars if br.pipe), default=0.0)
     lines.append(f"| Flow difference along a bar | {worst_var:.1%} | – | ≤ 5 % |")
     lines.append("")
-    lines += choose.render(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m), b.pump_type)
-    lines += altamira_tx.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m),
-                                          o.pressure_bar)
-    lines += comet.render_candidates(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m))
+    _n, _q1, _p1 = pump_duty(d)
+    if _n > 1:
+        lines += [f"Catalog pumps below are for ONE of the {_n} pumps (one per pipe): {_q1:.0f} L/min at {_p1:.1f} bar.", ""]
+    lines += choose.render(_q1, _p1, b.pump_type)
+    lines += altamira_tx.render_candidates(_q1, _p1, o.pressure_bar)
+    lines += comet.render_candidates(_q1, _p1)
     lines += _recommendation_section(d)
     lines += _size_table(d)
     lines += _conventional_section(d) if not d.brief.restricted else []
