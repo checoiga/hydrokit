@@ -43,12 +43,43 @@ def test_from_dict():
     assert math.isinf(optimize.Trial(optimize.Point(0.1, 1, 2), math.inf, None, None).shaft_kw)
 
 
-def test_gui_runs_the_search_when_the_section_is_on():
+def test_optimizador_button_runs_the_search():
     import tomllib
 
     from hydrokit.gui import server
     cfg = tomllib.load(open(EXAMPLE, "rb"))
     cfg["search"] = {"distance_from_m": 0.14, "distance_to_m": 0.17, "zones": 1, "starts": 1, "steps": 2}
+    assert "found" not in server.calc_rinse(cfg)  # settings alone do not search
+    cfg["optimize"] = True  # the Optimizador button
     out = server.calc_rinse(cfg)
-    assert out["summary"][0]["label"] == "Smallest pump found"
+    assert out["summary"][0]["label"] == "Optimizador"
     assert "Smallest pump search" in out["report"] and out["diagram"].startswith("<svg")
+
+
+def test_one_pump_per_pipe_splits_the_flow():
+    import tomllib
+    cfg = tomllib.load(open(EXAMPLE, "rb"))
+    cfg["pump"]["pumps"] = "per_pipe"
+    d = designer.design(designer.from_dict(cfg))
+    n, q1, p1 = designer.pump_duty(d)
+    pipes = designer.physical_pipes(d)
+    assert n == len(pipes) >= 2
+    total = d.best.result.point.flow_lpm * (1 + d.brief.margin)
+    assert q1 * n == pytest.approx(total)
+    assert f"{n} × " in designer.render(d)
+
+
+def test_missing_distance_is_found_by_the_optimizer():
+    import tomllib
+
+    from hydrokit.gui import server
+    cfg = tomllib.load(open(EXAMPLE, "rb"))
+    del cfg["bars"]["distance_min_m"]
+    cfg["search"] = {"distance_from_m": 0.14, "distance_to_m": 0.17, "zones": 1, "starts": 1, "steps": 2}
+    b = designer.from_dict(cfg)
+    assert b.distance_auto
+    out = server.calc_rinse(cfg)
+    assert 0.14 <= out["found"]["bars.distance_min_m"] <= 0.17
+    assert out["summary"][0]["label"] == "Optimizador"
+    d = designer.design(b)
+    assert d.notes[0].startswith("Pipe distance chosen by hydrokit")
