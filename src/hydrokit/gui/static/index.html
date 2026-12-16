@@ -346,6 +346,7 @@ const MODULES = {
         { k: "pump.margin", l: "Margin for the supplier", t: "pct", d: 0.1 },
         { k: "pump.efficiency", l: "Pump efficiency", t: "pct", d: 0.7 },
         { k: "pump.pump_type", l: "Pump type", t: "select", o: [["auto", "automatic (hydrokit chooses)"], ["multistage", "multistage centrifugal"], ["piston", "piston / plunger (positive displacement)"]], d: "auto", h: "The other kind is still shown as an alternative" },
+        { k: "pump.match_pump", l: "Match the nozzles to the chosen pump", t: "bool", d: true, h: "Re-sizes the tips so the multistage pump runs inside the nozzles' datasheet pressure range and your force window, without a speed drive" },
         { k: "pump.pumps", l: "Pumps", t: "select", o: [["one", "one pump for all pipes"], ["per_pipe", "one smaller pump for each pipe"]], d: "one", h: "One pump per pipe: same pressure, the flow split between smaller pumps" },
         { k: "supply_pipe.length_m", l: "Pipe length pump → bars", t: "num", u: "m", d: 8 },
         { k: "supply_pipe.material", l: "Pipe material", t: "select", o: ["stainless", "pvc", "galvanized", "rubber_hose"], d: "stainless" },
