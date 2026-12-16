@@ -189,7 +189,8 @@ def calc_rinse(cfg: dict) -> dict:
               f"(hand {d.brief.manual.seconds_per_part:g} s + {d.brief.rinse_time_margin_pct:g} %)",
               "ok" if d.brief.line_rinse_time_s >= d.brief.manual.seconds_per_part
               * (1 + d.brief.rinse_time_margin_pct / 100) * 0.999 else "warn"),
-        _card("Nozzle", f"{o.code} × {o.nozzle_count}"),
+        _card("Nozzle", f"{o.full_name} · {o.nozzle_count} pieces, "
+                        f"{r.bars[0].flow_per_nozzle_lpm:.1f} L/min each at {o.pressure_bar:g} bar"),
         _card("Pipes", f"{len(pipes)} {'oscillating' if o.oscillating else 'fixed'}, "
                        f"{max(len(p.nozzles) for p in pipes)} nozzles each"),
         _card("Pipe size", f"{pipes[0].pipe.nominal if pipes[0].pipe else '–'} · {max(p.length_m for p in pipes) * 100:.0f} cm"),
@@ -207,12 +208,12 @@ def calc_rinse(cfg: dict) -> dict:
     rec = d.recommended
     if rec is not None and (rec.code, rec.oscillating) != (o.code, o.oscillating):
         cards.append(_card("hydrokit recommends",
-                           f"{rec.code} × {rec.nozzle_count} · {rec.result.point.flow_lpm * (1 + m):.0f} L/min @ "
+                           f"{rec.full_name} × {rec.nozzle_count} · {rec.result.point.flow_lpm * (1 + m):.0f} L/min @ "
                            f"{rec.result.point.pump_pressure_bar * (1 + m):.1f} bar", "warn"))
     conv = designer.best_conventional(d)
     if not d.brief.restricted and conv is not None and conv is not o:
         cards.append(_card("With conventional tips",
-                           f"{conv.code} × {conv.nozzle_count} · {conv.result.point.flow_lpm * (1 + m):.0f} L/min @ "
+                           f"{conv.full_name} × {conv.nozzle_count} · {conv.result.point.flow_lpm * (1 + m):.0f} L/min @ "
                            f"{conv.result.point.pump_pressure_bar * (1 + m):.1f} bar"))
     if search is not None and search.best is not None:
         t = search.best
