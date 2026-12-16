@@ -174,6 +174,9 @@ def calc_rinse(cfg: dict) -> dict:
             d = designer.design(replace(brief, distance_auto=False))
     else:
         d = designer.design(brief)
+    match = designer.match_to_pump(d) if d.best is not None and d.brief.match_pump else None
+    if match is not None:
+        d = match.design
     o = d.best
     if o is None:
         return {"summary": [_card("Result", "no layout meets the rules", "warn")],
@@ -204,6 +207,11 @@ def calc_rinse(cfg: dict) -> dict:
     ]
     if o.cavity_tilt_deg is not None:
         cards.append(_card("Pocket bars tilt", f"{o.cavity_tilt_deg:g}°"))
+    if match is not None:
+        cards.append(_card("Pump to buy (matched to the nozzles)",
+                           (f"{match.pumps} × " if match.pumps > 1 else "") + f"Altamira {match.model} · runs at "
+                           f"{match.flow_each_lpm:.0f} L/min, {match.pump_bar:.1f} bar · nozzles {match.nozzle_bar:.1f} bar · "
+                           f"force {match.force_pct:+.0f} % · {match.bep_ratio:.0%} of best-efficiency flow", "ok"))
     cards += _pump_choice_cards(q1, p1, d.brief.pump_type, n_pumps)
     rec = d.recommended
     if rec is not None and (rec.code, rec.oscillating) != (o.code, o.oscillating):
