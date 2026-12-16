@@ -17,6 +17,7 @@ POST /api/<module>              configuration JSON → {summary, warnings, repor
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import re
 import threading
 import tomllib
@@ -120,11 +121,12 @@ def calc_wastewater(cfg: dict) -> dict:
     return {"summary": cards, "warnings": r.warnings, "report": machining.render(name, inf, d)}
 
 
-def _pump_choice_cards(flow_lpm: float, pressure_bar: float, pump_type: str) -> list[dict]:
+def _pump_choice_cards(flow_lpm: float, pressure_bar: float, pump_type: str, count: int = 1) -> list[dict]:
     c = choose.choose(flow_lpm, pressure_bar, pump_type)
     other = "piston" if c.pump_type == "multistage" else "multistage"
     names = {"multistage": "Multistage", "piston": "Piston / plunger"}
-    return [_card(f"Pump to buy ({names[c.pump_type]}, {c.asked})", c.label(), "ok" if c.chosen else "warn"),
+    each = f"{count} × " if count > 1 else ""
+    return [_card(f"Pump to buy ({names[c.pump_type]}, {c.asked})", each + c.label(), "ok" if c.chosen else "warn"),
             _card("Why", c.reason),
             _card(f"Other option ({names[other]})", c.label(other))]
 
@@ -159,20 +161,29 @@ def calc_spray(cfg: dict) -> dict:
 
 
 def calc_rinse(cfg: dict) -> dict:
-    search = None
-    if cfg.get("search") and cfg["search"].get("enabled", True):
-        search = optimize.search(designer.from_dict(cfg), **optimize.from_dict(cfg))
-        d = search.best.design if search.best else designer.design(designer.from_dict(cfg))
+    search, found = None, None
+    brief = designer.from_dict(cfg)
+    if brief.distance_auto or cfg.get("optimize"):
+        # the Optimizador button, or no pipe distance given: search it
+        search = optimize.search(replace(brief, distance_auto=False), **optimize.from_dict(cfg))
+        if search.best is not None:
+            d = search.best.design
+            t = search.best.point
+            found = {"bars.distance_min_m": t.distance_m, "bars.pipes_per_side": t.pipes, "bars.max_bars": t.bars}
+        else:
+            d = designer.design(replace(brief, distance_auto=False))
     else:
-        d = designer.design(designer.from_dict(cfg))
+        d = designer.design(brief)
     o = d.best
     if o is None:
         return {"summary": [_card("Result", "no layout meets the rules", "warn")],
                 "warnings": d.notes, "report": designer.render(d)}
     r, m = o.result, d.brief.margin
     pipes = designer.physical_pipes(d)
+    n_pumps, q1, p1 = designer.pump_duty(d)
     cards = [
-        _card("Pump to look for", f"{r.point.flow_lpm * (1 + m):.0f} L/min @ {r.point.pump_pressure_bar * (1 + m):.1f} bar", "ok"),
+        _card("Pump to look for", (f"{n_pumps} pumps, each " if n_pumps > 1 else "")
+              + f"{q1:.0f} L/min @ {p1:.1f} bar", "ok"),
         _card("Conveyor speed" + (" (suggested)" if d.brief.conveyor_speed_auto else ""),
               f"{d.brief.conveyor_speed_m_min:g} m/min · {d.brief.line_rinse_time_s:.0f} s per part "
               f"(hand {d.brief.manual.seconds_per_part:g} s + {d.brief.rinse_time_margin_pct:g} %)",
@@ -192,7 +203,7 @@ def calc_rinse(cfg: dict) -> dict:
     ]
     if o.cavity_tilt_deg is not None:
         cards.append(_card("Pocket bars tilt", f"{o.cavity_tilt_deg:g}°"))
-    cards += _pump_choice_cards(r.point.flow_lpm * (1 + m), r.point.pump_pressure_bar * (1 + m), d.brief.pump_type)
+    cards += _pump_choice_cards(q1, p1, d.brief.pump_type, n_pumps)
     rec = d.recommended
     if rec is not None and (rec.code, rec.oscillating) != (o.code, o.oscillating):
         cards.append(_card("hydrokit recommends",
@@ -205,12 +216,14 @@ def calc_rinse(cfg: dict) -> dict:
                            f"{conv.result.point.pump_pressure_bar * (1 + m):.1f} bar"))
     if search is not None and search.best is not None:
         t = search.best
-        cards.insert(0, _card("Smallest pump found",
-                              f"pipes {t.point.distance_m * 100:.0f} cm from the face · {t.point.pipes} pipe(s) · "
-                              f"{t.shaft_kw:.1f} kW shaft ({search.evaluations} layouts tried)", "ok"))
+        cards.insert(0, _card("Optimizador",
+                              f"pipes {t.point.distance_m * 100:.0f} cm from the face · {t.point.pipes} pipe(s), "
+                              f"{t.point.bars} jet directions · {t.shaft_kw:.1f} kW shaft ({search.evaluations} layouts tried)", "ok"))
     report = optimize.render(search) if search is not None else designer.render(d)
-    return {"summary": cards, "warnings": d.notes, "report": report,
-            "diagram": designer.diagram_svg(d)}
+    out = {"summary": cards, "warnings": d.notes, "report": report, "diagram": designer.diagram_svg(d)}
+    if found:
+        out["found"] = found
+    return out
 
 
 CALCULATORS = {
