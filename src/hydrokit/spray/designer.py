@@ -230,6 +230,11 @@ class Option:
         return nozzle_lines.code(self.family, self.size)
 
     @property
+    def full_name(self) -> str:
+        """Name to search or order the nozzle by."""
+        return nozzle_lines.full_name(self.family, self.size)
+
+    @property
     def spec(self) -> str:
         """Nozzle as written in a station file."""
         return nozzle_lines.spec(self.family, self.size)

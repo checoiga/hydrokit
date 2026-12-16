@@ -130,6 +130,23 @@ def words(fam: str) -> str:
     return f"{angle}° {LINES[line].name}"
 
 
+def full_name(fam: str, size: float) -> str:
+    """Name to search or order the nozzle by: maker and line, code, angle, size."""
+    line, angle = split(fam)
+    c = code(fam, size)
+    if line == "turbo":
+        return f"Rotary (turbo) nozzle {round(size * 10):03d}, {angle}° cone, pressure-washer size {size:g}"
+    if line == "qc":
+        colour = TIP_COLOURS.get(angle)
+        return (f"Quick-connect pressure-washer tip {c} – {angle}°" + (f" {colour}" if colour else "")
+                + f", size {size:g} (1/4\" quick-connect plug)")
+    if line == "vj":
+        return (f"Spraying Systems VeeJet {c} – {angle}° flat fan, capacity {_capacity_code(size)} "
+                f"({size / 10:g} gpm at 40 psi), 1/4\" male NPT")
+    return (f"Spraying Systems WashJet {c} – {angle}° flat fan, capacity {_capacity_code(size)} "
+            f"({size / 10:g} gpm at 40 psi), 1/4\" male NPT")
+
+
 def pressure_range(fam: str) -> tuple[float, float]:
     line, _ = split(fam)
     if line == "turbo":
