@@ -395,6 +395,19 @@ seconds × 1.25). The part length along travel is `part.length_m`, or the
 hand-rinsed area divided by the height. If you give a speed, the report says
 whether it is too fast.
 
+### What you give, what hydrokit solves
+
+Give the part (height, width along travel), the pocket (width and depth) and
+the hand rinse that works. Leave the pipe distance empty and hydrokit finds it
+with the search below, together with the number of pipes and jet directions,
+the nozzles, the pressure, the conveyor speed and the pump. In the GUI the
+**Optimizador** button runs the search again after you change any input, and
+writes what it found into the form; type a distance yourself to try it.
+
+`pump.pumps = "per_pipe"` gives each rigid pipe its own pump at the same
+pressure, the flow split between them: smaller pumps instead of one big one.
+The search then minimises the size of each pump.
+
 ### Smallest pump search: where to put the pipes
 
 The designer tries every nozzle line, angle, tip size and pressure for one pipe
