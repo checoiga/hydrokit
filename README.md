@@ -408,6 +408,17 @@ writes what it found into the form; type a distance yourself to try it.
 pressure, the flow split between them: smaller pumps instead of one big one.
 The search then minimises the size of each pump.
 
+### Nozzles matched to the pump
+
+A multistage pump without a speed drive does not run at the duty you asked
+for: it settles where its curve meets the nozzles. With `match_pump = true`
+(the default) hydrokit tries every Altamira model, smallest motor first, and
+for each the tip sizes of the chosen line and angle. It keeps the pump and tip
+size whose real operating point puts the nozzles inside their datasheet
+pressure range (and above the minimum), the force at the weakest point inside
+your window and the dose met, without overloading the motor; among equal
+motors, the one nearest its best-efficiency flow.
+
 ### Smallest pump search: where to put the pipes
 
 The designer tries every nozzle line, angle, tip size and pressure for one pipe
