@@ -129,6 +129,7 @@ class Brief:
     distance_auto: bool = False  # True: hydrokit searches the pipe distance (smallest pump)
     search: dict | None = None  # settings for that search (see optimize.from_dict)
     pumps: str = "one"  # "one" pump for all pipes, or "per_pipe": one smaller pump for each pipe
+    match_pump: bool = True  # re-size the tips so the chosen multistage pump runs right without a drive
 
     def __post_init__(self) -> None:
         if self.height_m <= 0:
@@ -532,6 +533,96 @@ def pump_duty(d: Design) -> tuple[int, float, float]:
     return n, q / n, p
 
 
+@dataclass
+class PumpMatch:
+    """Nozzles re-sized for the catalog pump that was chosen: where that pump
+    really runs with fixed nozzles and no speed control."""
+    design: Design
+    model: str
+    pumps: int
+    flow_each_lpm: float        # at the pump, where its curve meets the nozzles
+    pump_bar: float
+    nozzle_bar: float
+    force_pct: float            # weakest point over the lance
+    bep_ratio: float            # running flow / best-efficiency flow
+    shaft_kw_each: float
+    note: str
+
+
+def match_to_pump(d: Design) -> PumpMatch | None:
+    """Pick the smallest Altamira multistage pump, and the tip size for it, such
+    that the pump without a speed drive runs where its curve meets the nozzles
+    with: the nozzles inside their datasheet pressure range and above the
+    minimum, the force at the weakest point inside the target window, the dose
+    met, the motor not overloaded. Among equal motors, the one running nearest
+    its best-efficiency flow. Same line, angle, nozzle count and layout."""
+    from ..catalogs import altamira_tx as tx
+    o, b = d.best, d.brief
+    if o is None or nozzle_lines.split(o.family)[0] == "turbo":
+        return None
+    n_pumps, q1, p1 = pump_duty(d)
+    c = choose.choose(q1, p1, b.pump_type)
+    if c.pump_type != "multistage":
+        return None
+    r = o.result
+    ratio = r.point.pump_pressure_bar / o.pressure_bar          # pump / nozzle pressure (losses ∝ Q²)
+    per_pump = o.nozzle_count / n_pumps
+    lo_line, hi_line = nozzle_lines.pressure_range(o.family)
+    p_lo, p_hi = max(lo_line, b.min_nozzle_pressure_bar), hi_line
+    weak0 = min(o.impact_far_bar, o.impact_cavity_bar if o.impact_cavity_bar is not None else math.inf)
+    tmin, tmax = b.target_impact, b.target_impact_max
+    sizes = _sizes(b, o.family)
+    best = None  # (motor HP, distance from best efficiency, size, nozzle bar, flow, model)
+    for model in tx.models():
+        if best is not None and model.hp > best[0]:
+            continue
+        for size in sizes:
+            nz = _nozzle(o.family, size)
+            lo, hi = 0.05, model.head_shutoff_m / tx.BAR_TO_M
+            for _ in range(50):  # nozzle pressure where the pump curve meets the nozzles
+                pn = (lo + hi) / 2
+                if model.head_m(per_pump * nz.flow(pn)) > ratio * pn * tx.BAR_TO_M:
+                    lo = pn
+                else:
+                    hi = pn
+            q = per_pump * nz.flow(pn)
+            if not (model.q_min_lpm <= q <= model.q_max_lpm) or not (p_lo <= pn <= p_hi):
+                continue
+            weak = weak0 * (size / o.size) * (pn / o.pressure_bar)  # impact ∝ flow × speed
+            if weak < tmin * 0.999 or (tmax is not None and weak > tmax * 1.001):
+                continue
+            if o.dose * (size / o.size) * math.sqrt(pn / o.pressure_bar) < b.target_dose * 0.999:
+                continue
+            shaft = 1000 * 9.81 * (q / 60000) * model.head_m(q) / model.efficiency / 1000
+            if shaft > model.hp * 0.7457:  # motor must carry it without overload
+                continue
+            key = (model.hp, abs(q / model.q_nominal_lpm - 1))
+            if best is None or key < best[:2]:
+                best = (model.hp, key[1], size, pn, q, model)
+    if best is None:
+        return None
+    _, _, size, pn, q, model = best
+    line, angle = nozzle_lines.split(o.family)
+    b2 = replace(b, nozzle_line=line, nozzle_types=str(angle), size=size, nozzle_pressure_bar=round(pn, 2),
+                 distance_auto=False)
+    d2 = design(b2)
+    if d2.best is None or not d2.best.passes:
+        return None
+    o2 = d2.best
+    weak = min(o2.impact_far_bar, o2.impact_cavity_bar if o2.impact_cavity_bar is not None else math.inf)
+    force = (weak / b.manual.peak_impact_bar - 1) * 100 if b.manual.peak_impact_bar > 0 else 0.0
+    h = model.head_m(q)
+    shaft = 1000 * 9.81 * (q / 60000) * h / model.efficiency / 1000
+    note = (f"Nozzles matched to the pump: {n_pumps if n_pumps > 1 else 'one'} × Altamira {model.code} "
+            f"({model.hp:g} HP) without a speed drive runs at {q:.0f} L/min and {h / tx.BAR_TO_M:.1f} bar; "
+            f"the {o2.code} tips then work at {pn:.1f} bar (datasheet range {lo_line:.1f}–{hi_line:.0f} bar), "
+            f"force at the weakest point {force:+.0f} % over the lance, pump at "
+            f"{q / model.q_nominal_lpm:.0%} of its best-efficiency flow.")
+    d2.notes.insert(0, note)
+    d2.brief.distance_auto = b.distance_auto
+    return PumpMatch(d2, model.code, n_pumps, q, h / tx.BAR_TO_M, pn, force, q / model.q_nominal_lpm, shaft, note)
+
+
 def design(brief: Brief) -> Design:
     if brief.distance_auto:
         from . import optimize
@@ -736,6 +827,8 @@ def from_dict(cfg: dict) -> Brief:
             kw[dst] = float(pump[src])
     if pump.get("pumps"):
         kw["pumps"] = str(pump["pumps"])
+    if "match_pump" in pump:
+        kw["match_pump"] = bool(pump["match_pump"])
     if pump.get("pump_type"):
         kw["pump_type"] = str(pump["pump_type"])
     if "length_m" in supply:
