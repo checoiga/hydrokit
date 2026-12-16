@@ -6,13 +6,14 @@ name = "Rinse design for a hypothetical pallet of plastic parts"
 
 [part]
 height_m = 1.0               # height to rinse
+width_m = 1.2                # width along travel: sets the conveyor speed
 conveyor_speed_m_min = "auto"  # hydrokit suggests it: hand rinse time + margin
 rinse_time_margin_pct = 25     # each part under the spray ≥ hand time × 1.25
 pitch_m = 1.5
 max_temperature_c = 40       # plastic: no hot water
 
 [bars]
-distance_min_m = 0.15        # bar to the face of the part; with the 25 cm pocket the farthest surface is 40 cm
+distance_min_m = 0.15        # leave out (or "auto") to let hydrokit find it; with the 25 cm pocket the farthest surface is 40 cm
 sides = 1                    # only the front face needs rinsing
 max_bars = 4                 # jet directions: 2 tilted along travel, 2 along the pipe
 pipes_per_side = 2           # rigid pipes that carry them (4 nozzles each)
@@ -49,6 +50,7 @@ bar_mode = "fixed"           # rigid pipes; "oscillating" or "auto" if you have 
 
 [pump]
 pump_type = "auto"           # auto, multistage or piston (positive displacement)
+pumps = "one"                # "one" for all pipes, or "per_pipe": one smaller pump for each pipe
 max_pressure_bar = 150       # pressure-washer class plunger pump allowed
 margin = 0.10
 efficiency = 0.7             # typical best efficiency of a multistage pump
