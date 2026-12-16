@@ -296,3 +296,20 @@ def test_conveyor_speed_suggested_from_hand_rinse_time():
     assert not fast.conveyor_speed_auto
     cfg["part"]["rinse_time_margin_pct"] = 25
     assert "slow the conveyor down" in dz._speed_line(dz.from_dict(cfg))
+
+
+def test_nozzles_matched_to_the_smallest_multistage_pump():
+    import tomllib
+    from hydrokit.spray import designer as dz, lines as nl
+    cfg = tomllib.load(open("examples/rinse_design/pallet_both_sides_with_pocket.toml", "rb"))
+    cfg["rules"]["impact_safety_pct"] = 10
+    cfg["rules"]["impact_max_pct"] = 15
+    cfg["pump"]["pump_type"] = "multistage"
+    d = dz.design(dz.from_dict(cfg))
+    m = dz.match_to_pump(d)
+    assert m is not None
+    lo, hi = nl.pressure_range(m.design.best.family)
+    assert max(lo, 10) <= m.nozzle_bar <= hi
+    assert 9.9 <= m.force_pct <= 15.1
+    assert 0.5 < m.bep_ratio < 1.5
+    assert m.design.notes[0].startswith("Nozzles matched to the pump")
