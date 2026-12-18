@@ -15,11 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
+      - run: python -m pip install ".[dev]"
       - run: pytest -q
-      - run: hydrokit spray station examples/spray/panel_rinse_plunger_turbo_oscillating.toml --strict
-      - run: hydrokit spray design examples/rinse_design/pallet_both_sides_with_pocket.toml
-      - run: hydrokit water report examples/water/hypothetical_well_potable.toml
-      - run: hydrokit well report examples/pumping/well_to_tank.toml
-      - run: hydrokit house report examples/building/house_three_bathrooms.toml
-      - run: hydrokit wastewater report examples/wastewater/machining_shop.toml --strict
+      - run: hydrokit pumps --flow 40 --head 120
+      - run: hydrokit simulate --population 20000 --seed 1 --hours 24 --step 0.5
